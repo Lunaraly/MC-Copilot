@@ -40,7 +40,7 @@
   function switchView(name) {
     document.body.dataset.view = name;
     $$(".view").forEach((v) => v.classList.toggle("active", v.id === "view-" + name));
-    $$(".nav-item").forEach((b) => b.classList.toggle("active", b.dataset.view === name));
+    $$(".nav-item:not(.nav-ext)").forEach((b) => b.classList.toggle("active", b.dataset.view === name));
     const meta = VIEW_META[name] || ["", ""];
     $("#pageTitle").textContent = meta[0];
     $("#pageSub").textContent = meta[1];
@@ -63,7 +63,7 @@
     if (!nav) return;
     mnavBuilt = true;
 
-    const items = $$(".nav-item", nav).map((b) => ({
+    const items = $$(".nav-item:not(.nav-ext)", nav).map((b) => ({
       view: b.dataset.view,
       label: b.textContent.trim(),
       icon: (b.querySelector("svg") || { outerHTML: "" }).outerHTML,
@@ -106,6 +106,10 @@
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 11.5a8.4 8.4 0 0 1-9 8.4 9 9 0 0 1-3.8-.9L3 21l1.9-4.6A8.4 8.4 0 0 1 12 3a8.4 8.4 0 0 1 9 8.5z"/><path d="M12 8.2v.01M12 11v3.2"/></svg>
             <span>意见反馈</span>
           </button>
+          <a class="msheet-item msheet-link" href="/errors">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3l9 16H3z"/><path d="M12 9v5M12 16.5v.01"/></svg>
+            <span>报错速查</span>
+          </a>
         </div>
       </div>`;
     document.body.appendChild(sheet);
@@ -502,8 +506,11 @@
     $("#dashIssues").innerHTML = a.issues.slice(0, 3).map((i) => issueCard(i, true)).join("") ||
       `<div class="empty-state" style="padding:26px"><h3 style="font-size:14px">没有命中已知故障</h3><p>日志看起来是健康的</p></div>`;
 
+    // 崩溃报告：单独一张摘要卡，把 Description / 异常 / 可疑模组摆在最前面
+    const crashHtml = a.crash ? crashCard(a, a.crash) : "";
+
     // 日志页详情
-    $("#logResult").innerHTML = `
+    $("#logResult").innerHTML = crashHtml + `
       <div class="card">
         <div class="flex between aic wrap gap12">
           <div>
@@ -546,6 +553,43 @@
       </div>
       ${a.players.unique.length ? `<div class="card mt16"><div class="card-head"><div class="card-title">本次日志出现的玩家</div></div><div class="flex wrap gap6">${a.players.unique.map((p) => `<span class="tag">${esc(p)}</span>`).join("")}</div></div>` : ""}
     `;
+  }
+
+  function crashCard(a, cr) {
+    const label = (a.compat && a.compat.format_label) || "Crash Report";
+    const exc = cr.exception || {};
+    const mods = cr.suspected_mods || [];
+    const mem = cr.memory || {};
+    const causes = (cr.causes || []).filter(Boolean).slice(0, 2);
+    const frames = (cr.frames || []).slice(0, 4);
+    const desc = cr.description || (cr.problematic_frame ? `原生崩溃：${cr.problematic_frame}` : "未提供崩溃描述");
+    const memText = mem.used_mb && mem.max_mb ? `${mem.used_mb} / ${mem.max_mb} MB` : (mem.max_mb ? `上限 ${mem.max_mb} MB` : "—");
+    const modCount = cr.mod_count ?? null;
+    const pluginCount = cr.plugin_count ?? null;
+
+    return `
+      <div class="card crash-card">
+        <div class="card-head">
+          <div class="card-title">崩溃报告</div>
+          <span class="tag">${esc(label)}</span>
+        </div>
+        <div class="crash-desc">${esc(desc)}</div>
+        ${exc.class ? `<div class="crash-exc"><code>${esc(exc.class)}</code>${exc.message ? `<span>${esc(exc.message)}</span>` : ""}</div>` : ""}
+        <div class="crash-grid">
+          <div class="crash-item">
+            <span>可疑模组</span>
+            <div class="flex wrap gap6">${mods.length
+              ? mods.slice(0, 6).map((m) => `<span class="chip">${esc(m)}</span>`).join("")
+              : `<b class="dim">未标注</b>`}</div>
+          </div>
+          <div class="crash-item"><span>崩溃时内存</span><b>${esc(memText)}</b></div>
+          <div class="crash-item"><span>模组 / 插件</span><b>${modCount ?? "—"} / ${pluginCount ?? "—"}</b></div>
+        </div>
+        ${causes.length ? `<div class="crash-causes"><span class="crash-label">Caused by</span>${causes
+          .map((c) => `<div class="crash-cause">${esc(c)}</div>`).join("")}</div>` : ""}
+        ${frames.length ? `<details class="crash-frames"><summary>崩溃堆栈（前 ${frames.length} 帧）</summary>
+          <pre>${frames.map((f) => `at ${esc(f)}`).join("\n")}</pre></details>` : ""}
+      </div>`;
   }
 
   function tickChart(events, maxMs) {
@@ -1525,6 +1569,28 @@ max-players=100
     const list = r.total
       ? `<div class="card mt16"><div class="card-title mb12">问题清单</div>${r.issues.map(cfgIssueCard).join("")}</div>`
       : "";
+    // 安全维度单独一张卡：只看“外人能不能进来/控制”，与性能建议分开
+    const sec = r.security;
+    let secHtml = "";
+    if (sec && sec.checks && sec.checks.length) {
+      const st = { pass: "通过", warn: "注意", fail: "风险" };
+      const rows = sec.checks.map((k) => `
+        <div class="sec-row ${k.status}">
+          <span class="sec-dot"></span>
+          <span class="sec-label">${esc(k.label)}</span>
+          <span class="sec-note">${esc(k.note)}</span>
+          <span class="sec-status">${st[k.status] || esc(k.status)}</span>
+        </div>`).join("");
+      const secTone = sec.score >= 90 ? "ok" : sec.score >= 75 ? "warn" : sec.score >= 60 ? "mid" : "bad";
+      secHtml = `
+        <div class="card mt16 sec-card">
+          <div class="card-head">
+            <div class="card-title">安全体检</div>
+            <span class="cfg-stat ${secTone}">${esc(sec.grade)} 级 · ${sec.score} 分</span>
+          </div>
+          <div class="sec-rows">${rows}</div>
+        </div>`;
+    }
     $("#cfgResult").innerHTML = `
       <div class="card">
         <div class="cfg-hero ${tone}">
@@ -1538,6 +1604,7 @@ max-players=100
         <div class="cfg-files">${files}</div>
         ${missing}
       </div>
+      ${secHtml}
       ${list || `<div class="card mt16"><div class="cfg-clean">配置处于健康状态，保持现状即可。</div></div>`}
     `;
   }
@@ -2031,7 +2098,7 @@ max-players=100
   }
 
   function bind() {
-    $$(".nav-item").forEach((b) => b.addEventListener("click", () => switchView(b.dataset.view)));
+    $$(".nav-item:not(.nav-ext)").forEach((b) => b.addEventListener("click", () => switchView(b.dataset.view)));
 
     $("#btnSpark").addEventListener("click", () => runSpark(false));
     $("#btnSparkDemo").addEventListener("click", () => runSpark(true));

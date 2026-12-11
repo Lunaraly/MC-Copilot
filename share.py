@@ -139,6 +139,7 @@ def _slim(analysis: dict[str, Any]) -> dict[str, Any]:
         })
 
     return {
+        "kind": "crash" if analysis.get("kind") == "crash" else "log",
         "score": analysis.get("score") if isinstance(analysis.get("score"), int) else 0,
         "grade": _txt(analysis.get("grade"), 20),
         "headline": _txt(analysis.get("headline"), 400),
@@ -464,6 +465,8 @@ def render_html(data: dict[str, Any], sid: str) -> str:
     expires = _fmt_time(data.get("expires"))
     filename = _esc(a.get("filename") or "latest.log")
     headline = _esc(a.get("headline") or "诊断完成")
+    # 崩溃报告与日志诊断共用同一套分享模板，只换标题措辞
+    doc_label = "崩溃报告" if a.get("kind") == "crash" else "诊断报告"
 
     return f"""<!DOCTYPE html>
 <html lang="zh-CN">
@@ -473,18 +476,18 @@ def render_html(data: dict[str, Any], sid: str) -> str:
 <meta name="robots" content="noindex, nofollow, noarchive" />
 <meta name="referrer" content="no-referrer" />
 <meta name="color-scheme" content="dark" />
-<title>诊断报告 {score}/100 · MC Copilot</title>
+<title>{doc_label} {score}/100 · MC Copilot</title>
 <style>{_CSS}</style>
 </head>
 <body>
 <div class="wrap">
   <div class="top">
-    <div class="brand"><i></i>MC Copilot <span>/ 诊断报告</span></div>
+    <div class="brand"><i></i>MC Copilot <span>/ {doc_label}</span></div>
     <div class="meta">生成于 {created} · 链接有效至 {expires}</div>
   </div>
 
   <div class="hero">
-    <div class="score" style="--c:{sev_color}"><b style="color:{sev_color}">{score}</b><small>健康分</small></div>
+    <div class="score" style="--c:{sev_color}"><b style="color:{sev_color}">{score}</b><small>{"严重度" if doc_label == "崩溃报告" else "健康分"}</small></div>
     <div style="min-width:0;flex:1">
       <div class="chips"><span class="chip">{grade}</span><span class="chip">{filename}</span></div>
       <h1>{headline}</h1>

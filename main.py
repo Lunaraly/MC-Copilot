@@ -23,7 +23,9 @@ import ai
 import analysis_store
 import audit
 import configcheck
+import crash as crash_report
 import diagnostics
+import errors_page
 import feedback
 import guard as content_guard
 import knowledge
@@ -54,7 +56,7 @@ async def _lifespan(_app: FastAPI):
 
 app = FastAPI(
     title="MC Copilot",
-    version="1.4.3",
+    version="1.5.0",
     docs_url="/api/docs",
     redoc_url=None,
     lifespan=_lifespan,
@@ -304,6 +306,13 @@ SAMPLES = [
         "desc": "堆内存耗尽、Metaspace 溢出、看门狗强杀、磁盘无空间",
         "tag": "内存 / 系统",
     },
+    {
+        "id": "crash-ticking",
+        "file": "crash-ticking-entity.txt",
+        "name": "Fabric 1.20.4 · 实体 tick 崩溃报告",
+        "desc": "crash-report 原文件：Ticking entity、可疑模组 mymod、Caused by 实体重复移除",
+        "tag": "崩溃报告",
+    },
 ]
 
 COMMANDS: list[dict[str, Any]] = [
@@ -427,12 +436,17 @@ async def analyze_logs(
         raise HTTPException(400, "请上传日志文件、粘贴日志内容，或选择一个示例")
 
     combined = "\n".join(chunks)
+    joined_names = ", ".join(names)
+    # 崩溃报告与普通日志的排版完全不同，先判类型再选解析器；
+    # 两者输出结构一致，前端、分享、导出都走同一套渲染。
+    is_crash = crash_report.looks_like_crash(combined, joined_names)
+    runner = crash_report.analyze if is_crash else diagnostics.analyze
     # 诊断是同步 CPU 活，放线程池跑，避免大日志把事件循环堵住、其他请求排队
-    result = await run_in_threadpool(diagnostics.analyze, combined, ", ".join(names))
+    result = await run_in_threadpool(runner, combined, joined_names)
     result["files"] = file_meta
     result["remembered"] = analysis_store.save(x_client_id or "", result) if x_client_id else False
     stats.log(
-        "diag",
+        "crash" if is_crash else "diag",
         x_client_id or "",
         request.headers.get("user-agent", ""),
         {"s": result.get("level"), "n": (result.get("stats") or {}).get("errors", 0)},
@@ -518,6 +532,55 @@ def share_page(sid: str) -> Response:
     if not data:
         return HTMLResponse(share.render_missing(), status_code=404, headers=_SHARE_HEADERS)
     return HTMLResponse(share.render_html(data, sid), headers=_SHARE_HEADERS)
+
+
+# ---- 报错速查库：服务端渲染，供搜索引擎与聊天软件直接打开 ----
+_ERRORS_HEADERS = {
+    "Cache-Control": "public, max-age=600",
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "same-origin",
+    "Content-Security-Policy": (
+        "default-src 'self'; style-src 'unsafe-inline'; img-src 'self' data:; "
+        "script-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+    ),
+}
+
+
+def _public_base(request: Request) -> str:
+    """nginx 反代后 base_url 已是 https://www.lunaraly.com，本地调试则是 127.0.0.1。"""
+    return str(request.base_url).rstrip("/")
+
+
+@app.get("/errors")
+def errors_index(request: Request) -> Response:
+    return HTMLResponse(errors_page.render_index(_public_base(request)), headers=_ERRORS_HEADERS)
+
+
+@app.get("/errors/{rid}")
+def errors_detail(rid: str, request: Request) -> Response:
+    base = _public_base(request)
+    rule = errors_page.get_rule(rid) if len(rid) <= 64 else None
+    if not rule:
+        return HTMLResponse(errors_page.render_missing(base), status_code=404, headers=_ERRORS_HEADERS)
+    return HTMLResponse(errors_page.render_detail(rule, base), headers=_ERRORS_HEADERS)
+
+
+@app.get("/sitemap.xml")
+def sitemap(request: Request) -> Response:
+    return Response(
+        errors_page.render_sitemap(_public_base(request)),
+        media_type="application/xml",
+        headers={"Cache-Control": "public, max-age=3600"},
+    )
+
+
+@app.get("/robots.txt")
+def robots(request: Request) -> Response:
+    return Response(
+        errors_page.render_robots(_public_base(request)),
+        media_type="text/plain",
+        headers={"Cache-Control": "public, max-age=3600"},
+    )
 
 
 @app.post("/api/feedback")

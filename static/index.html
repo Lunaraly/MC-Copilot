@@ -9,7 +9,7 @@
 <meta name="description" content="面向服主的 Minecraft 服务器 AI 助手：日志诊断、崩溃分析、状态探测、配置生成与运维工具。" />
 <link rel="icon" href="/favicon.ico" />
 <link rel="apple-touch-icon" href="/favicon.ico" />
-<link rel="stylesheet" href="/static/styles.css?v=20261212g" />
+<link rel="stylesheet" href="/static/styles.css?v=20261213a" />
 </head>
 <body>
 <div class="app">
@@ -79,6 +79,10 @@
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v15.5A2.5 2.5 0 0 1 17.5 21H4z"/><path d="M8 7h8M8 11h8M8 15h5"/></svg>
         命令速查
       </button>
+      <a class="nav-item nav-ext" href="/errors">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3l9 16H3z"/><path d="M12 9v5M12 16.5v.01"/></svg>
+        报错速查
+      </a>
     </nav>
 
     <div class="side-foot">
@@ -268,7 +272,7 @@
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M12 16V4"/><path d="M7 9l5-5 5 5"/><path d="M4 20h16"/></svg>
                 </div>
                 <strong>拖入日志文件，或点击选择</strong>
-                <span>latest.log / crash-report / debug.log，单次最大 12MB</span>
+                <span>latest.log / crash-report / hs_err_pid，单次最大 12MB</span>
                 <input type="file" id="fileInput" multiple accept=".log,.txt,.gz,.json" class="hidden" />
               </div>
               <div class="filelist" id="fileList"></div>
@@ -292,13 +296,14 @@
                 <button class="btn sm ghost" data-sample="paper-lag">卡顿 + 插件</button>
                 <button class="btn sm ghost" data-sample="fabric-conflict">模组冲突</button>
                 <button class="btn sm ghost" data-sample="oom-watchdog">内存耗尽</button>
+                <button class="btn sm ghost" data-sample="crash-ticking">实体崩溃报告</button>
               </div>
             </div>
 
             <div class="card mt16">
               <div class="card-title mb12">诊断说明</div>
               <div class="small dim" style="line-height:1.75">
-                引擎按 51 条故障规则逐行匹配，自动识别 Vanilla / Bukkit / Spigot / Paper / Purpur / Fabric / Forge / NeoForge 六种日志前缀，只识别<strong style="color:#b9d6c6">已知模式</strong>，不会上传日志到任何第三方服务。
+                引擎按 51 条故障规则逐行匹配，自动识别 Vanilla / Bukkit / Spigot / Paper / Purpur / Fabric / Forge / NeoForge 六种日志前缀；<strong style="color:#b9d6c6">crash-report 与 hs_err_pid 会自动识别</strong>，按崩溃报告单独解析，只识别<strong style="color:#b9d6c6">已知模式</strong>，不会上传日志到任何第三方服务。
                 若问题未被命中，可在「AI 助手」中接入大模型进一步分析。
               </div>
             </div>
@@ -474,7 +479,7 @@
               <div class="card-title mb12">检查什么</div>
               <div class="small dim" style="line-height:1.75">
                 视距与模拟距离、Watchdog、网络压缩、正版验证、RCON 与 Query 暴露、
-                实体激活范围、生成上限、自动保存频率、存档实体限制等 20 项。
+                实体激活范围、生成上限、自动保存频率、存档实体限制等 20 项，并单独给出<strong style="color:#b9d6c6">安全体检评分</strong>。
                 只做文本解析，文件不会离开这台服务器，也不会写入磁盘。
               </div>
             </div>
@@ -909,6 +914,6 @@
 
 <div class="toast" id="toast"></div>
 
-<script src="/static/app.js?v=20261212g"></script>
+<script src="/static/app.js?v=20261213a"></script>
 </body>
 </html>

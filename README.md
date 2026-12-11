@@ -3,7 +3,7 @@
 给服主用的运维控制台：把 `latest.log` 或崩溃报告丢进去，30 秒内给出问题定位、修复步骤和可转发的诊断报告。
 纯本地规则引擎驱动，**不配置任何 API Key 也能完整使用**；需要更强的自然语言问答时，可接入任意 OpenAI 兼容接口。
 
-当前版本 **v1.4.3**（2026-12-12） · [部署指南](DEPLOY.md) · [更新记录](CHANGELOG.md) · MIT
+当前版本 **v1.5.0**（2026-12-12） · [部署指南](DEPLOY.md) · [更新记录](CHANGELOG.md) · MIT
 
 > 部署步骤见 [DEPLOY.md](DEPLOY.md)，版本变化见 [CHANGELOG.md](CHANGELOG.md)，接口说明见下文。
 
@@ -19,10 +19,13 @@
 | **AI 助手** | 内置 30 篇运维知识库（TPS 优化、内存、模组冲突、权限、备份、安全、群组服…），对话自动引用最近一次日志诊断结论；可切换到大模型 |
 | **服务器状态** | 真实 Minecraft Server List Ping 协议握手，读取 MOTD（含颜色）、在线人数、版本、延迟、图标；失败时给出分层排查提示 |
 | **配置生成** | 按场景（生存 / 创造 / RPG / 模组 / 群组子服）生成完整 `server.properties`，附风险提示 |
+| **开服体检** | 解析 `server.properties` / Paper / Spigot / Bukkit 配置，给健康分与安全分：正版验证、白名单、RCON、Query、聊天签名单独成项 |
 | **启动参数** | 按内存自动适配 Aikar's Flags，生成 `start.sh` / `start.bat` |
 | **白名单 / OP** | 批量生成 `whitelist.json` / `ops.json`，离线 UUID 与 Java `UUID.nameUUIDFromBytes` 结果完全一致 |
 | **MOTD 编辑** | 调色板 + 格式代码 + 十六进制渐变，按客户端排版实时预览；一键输出 `server.properties` 转义串、`§` 原文与插件用 `&` 代码 |
 | **服务器图标** | 拖入图片校验 PNG 与 64×64，非正方形/尺寸不符时自动缩放或告警，检测透明像素，导出 `server-icon.png` |
+| **崩溃报告** | 自动识别 `crash-report` 与 `hs_err_pid`，解析 Description、Caused by 链、可疑模组与系统信息；覆盖实体/方块实体 tick、Mixin、OOM、原生崩溃、区块损坏等 11 类模式 |
+| **报错速查** | 51 条故障规则生成独立详情页，含原因、影响与修复步骤，服务端渲染、可被搜索引擎收录，附 sitemap |
 | **报告分享** | 把最近一次诊断固化成只读链接，7 天过期、不可枚举、带 noindex；手机与聊天软件内置浏览器都能直接打开，可下载 Markdown 版 |
 | **命令速查** | 40+ 常用命令，按性能 / 管理 / 权限 / 保护分类，支持搜索 |
 | **内容安全** | 危险词 / 敏感词拦截、提示注入防护、使用范围限定（只答 Minecraft）；命中时前端给结构化提示，后台可查审计记录 |
@@ -105,7 +108,9 @@ mc-copilot/
 ├── knowledge.py         # 运维知识库与检索
 ├── ai.py                # 大模型调用与降级
 ├── siteinfo.py          # 站点品牌（名称/副标题/Logo/favicon）与页脚备案
-├── configcheck.py       # server.properties / paper.yml 等配置体检
+├── crash.py             # 崩溃报告解析（crash-report / hs_err_pid）
+├── errors_page.py       # 报错速查库（规则生成的静态页 + sitemap）
+├── configcheck.py       # server.properties / paper.yml 等配置体检与安全评分
 ├── spark.py             # Spark 性能报告解析
 ├── analysis_store.py    # 「上次诊断」本机记忆（按浏览器 ID 隔离，7 天过期）
 ├── feedback.py          # 访客意见反馈（单文件存储，90 天 / 500 条上限）
@@ -114,7 +119,7 @@ mc-copilot/
 ├── stats.py             # 访问与使用统计（匿名、只记次数与分类，180 天保留）
 ├── share.py             # 诊断报告分享快照（只读页面、7 天过期、随机 ID）
 ├── run.sh               # 本地一键启动（自动建 venv）
-├── samples/             # 三份真实格式示例日志
+├── samples/             # 四份真实格式示例（含一份 crash-report）
 ├── data/                # 运行期数据：站点配置、诊断记忆、反馈、审计、统计、分享（勿提交仓库）
 ├── static/              # 前端（原生 JS，无构建步骤）
 ├── deploy/              # systemd / Nginx / install.sh

@@ -41,7 +41,7 @@ MAX_FILE_BYTES = 8 * 1024 * 1024
 SCAN_MAX_DAYS = 90          # 后台最多看 90 天，再多对个人站没意义
 SCAN_MAX_EVENTS = 300_000   # 聚合时的读取上限，防止超大文件拖住请求
 
-EVENTS = ("pv", "chat", "diag", "spark", "ping", "cfg", "kb", "fb", "share")
+EVENTS = ("pv", "chat", "diag", "crash", "spark", "ping", "cfg", "kb", "fb", "share")
 FIELDS = ("v", "k", "q", "x", "s", "o", "n", "w", "r")
 DEVICES = ("mobile", "desktop", "tablet")
 
@@ -238,7 +238,7 @@ def summary(days: int = 14) -> dict[str, Any]:
     date_set = set(dates)
     per: dict[str, dict[str, Any]] = {d: _blank() for d in scan}
 
-    features = {k: 0 for k in ("chat", "diag", "spark", "ping", "cfg", "kb", "fb", "share")}
+    features = {k: 0 for k in ("chat", "diag", "crash", "spark", "ping", "cfg", "kb", "fb", "share")}
     guard: dict[str, int] = {}
     topics: dict[str, int] = {}
     devices: dict[str, int] = {k: 0 for k in DEVICES}

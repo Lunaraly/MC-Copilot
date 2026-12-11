@@ -267,6 +267,25 @@ def _check_properties(props: dict[str, str]) -> list[dict[str, Any]]:
             "现在一般交给领地/保护区插件管理。",
             "spawn-protection=0", f))
 
+    # 既没正版验证又没白名单：等于把服务器交给公网扫描器
+    wl = _as_bool(props.get("white-list"))
+    if wl is False and online is False:
+        issues.append(_issue(
+            "open-server", "high", "服务器完全开放（无正版验证 + 无白名单）",
+            "white-list", "false", "true",
+            "在线模式关闭后任何人都能冒用任意 ID，包括管理员。如果再没有白名单，"
+            "扫描器可以直接进服破坏、刷物品、甚至通过插件漏洞拿到控制台。",
+            "white-list=true\nenforce-whitelist=true", f))
+
+    sp = _as_bool(props.get("enforce-secure-profile"))
+    if sp is False:
+        issues.append(_issue(
+            "secure-profile", "low", "聊天签名校验已关闭",
+            "enforce-secure-profile", "false", "true",
+            "关闭后 1.19+ 客户端可以不携带签名发送聊天，其他人能伪造玩家发言，"
+            "在需要举报取证的服务器上会失去可信记录。",
+            "enforce-secure-profile=true", f))
+
     idle = _as_int(props.get("player-idle-timeout"))
     if idle == 0:
         issues.append(_issue(
@@ -393,10 +412,71 @@ def _check_bukkit(flat: dict[str, str], file: str) -> list[dict[str, Any]]:
 
 # ---------------------------------------------------------------- 主流程
 
+SECURITY_PENALTY = {"fail": 22, "warn": 8, "pass": 0}
+
+
+def _security(props: dict[str, str]) -> dict[str, Any]:
+    """安全维度单独打分：只关心“能不能被外人进来/控制”，不掺性能建议。"""
+    checks: list[dict[str, Any]] = []
+
+    def add(key: str, label: str, status: str, note: str) -> None:
+        checks.append({"key": key, "label": label, "status": status, "note": note})
+
+    online = _as_bool(props.get("online-mode"))
+    add(
+        "online-mode", "正版验证",
+        "pass" if online is not False else "fail",
+        "已开启正版验证" if online is not False else "online-mode=false，任何人都能冒用任意 ID 进服",
+    )
+
+    wl = _as_bool(props.get("white-list"))
+    if wl is True:
+        add("whitelist", "白名单", "pass", "已开启，仅名单内玩家可进入")
+    elif online is False:
+        add("whitelist", "白名单", "fail", "既关闭正版验证又没开白名单，服务器完全开放")
+    else:
+        add("whitelist", "白名单", "warn", "未开启，公开服可接受；建议配合权限插件限制破坏")
+
+    rcon_on = _as_bool(props.get("enable-rcon"))
+    pw = (props.get("rcon.password") or "").strip()
+    if rcon_on is True:
+        if len(pw) >= 8:
+            add("rcon", "RCON 远程控制", "pass", "已开启，密码长度达到最低要求")
+        else:
+            add("rcon", "RCON 远程控制", "fail",
+                f"密码{'为空' if not pw else f'仅 {len(pw)} 位'}，25575 一旦暴露等于交出控制台")
+    else:
+        add("rcon", "RCON 远程控制", "pass", "未开启")
+
+    q = _as_bool(props.get("enable-query"))
+    add(
+        "query", "Query 信息暴露",
+        "warn" if q is True else "pass",
+        "开启后会向公网返回版本、插件与在线玩家名单" if q is True else "未开启",
+    )
+
+    sp = _as_bool(props.get("enforce-secure-profile"))
+    if sp is False:
+        add("secure-profile", "聊天签名", "warn", "关闭了 1.19+ 的聊天签名校验，发言可被伪造")
+    else:
+        add("secure-profile", "聊天签名", "pass", "保持默认校验")
+
+    score = max(0, 100 - sum(SECURITY_PENALTY[c["status"]] for c in checks))
+    grade = "A" if score >= 90 else "B" if score >= 75 else "C" if score >= 60 else "D"
+    return {
+        "score": score,
+        "grade": grade,
+        "checks": checks,
+        "fail": sum(1 for c in checks if c["status"] == "fail"),
+        "warn": sum(1 for c in checks if c["status"] == "warn"),
+    }
+
+
 def check(files: dict[str, str]) -> dict[str, Any]:
     parsed: list[dict[str, Any]] = []
     issues: list[dict[str, Any]] = []
     seen_kinds: set[str] = set()
+    security: dict[str, Any] | None = None
 
     for name, text in files.items():
         kind = detect_kind(name, text)
@@ -412,6 +492,8 @@ def check(files: dict[str, str]) -> dict[str, Any]:
             entry["keys"] = len(props)
             if props:
                 issues += _check_properties(props)
+                if security is None:
+                    security = _security(props)
             else:
                 entry["note"] = "文件为空或格式异常"
         else:
@@ -453,4 +535,5 @@ def check(files: dict[str, str]) -> dict[str, Any]:
         "grade": grade,
         "missing": missing,
         "total": len(issues),
+        "security": security,
     }
