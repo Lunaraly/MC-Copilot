@@ -3,7 +3,7 @@
 给服主用的运维控制台：把 `latest.log` 或崩溃报告丢进去，30 秒内给出问题定位、修复步骤和可转发的诊断报告。
 纯本地规则引擎驱动，**不配置任何 API Key 也能完整使用**；需要更强的自然语言问答时，可接入任意 OpenAI 兼容接口。
 
-当前版本 **v1.4.2**（2026-12-12） · [部署指南](DEPLOY.md) · [更新记录](CHANGELOG.md) · MIT
+当前版本 **v1.4.3**（2026-12-12） · [部署指南](DEPLOY.md) · [更新记录](CHANGELOG.md) · MIT
 
 > 部署步骤见 [DEPLOY.md](DEPLOY.md)，版本变化见 [CHANGELOG.md](CHANGELOG.md)，接口说明见下文。
 

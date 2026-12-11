@@ -126,19 +126,34 @@
       if (e.key === "Escape" && sheet.classList.contains("open")) closeSheet();
     });
 
-    // 键盘弹起时收起底部标签栏，避免遮挡输入框
+    // 键盘弹起时收起底部标签栏，避免遮挡输入框。
+    // 只有会唤起软键盘的文本控件才算；select 打开的是系统选择器，不收起底栏。
+    // （Android 原生下拉关闭后 select 仍保持 activeElement，早先按 focus 判断会让底栏永久消失）
+    const TEXT_FIELD = "input:not([type=checkbox]):not([type=radio]):not([type=button]):not([type=submit]):not([type=reset]):not([type=file]):not([type=range]):not([type=color]), textarea";
+    const isTextField = (el) => !!(el && el.matches && el.matches(TEXT_FIELD));
+    const setKbd = (on) => document.body.classList.toggle("kbd-open", !!on && isMobile());
+
     const onFieldFocus = (e) => {
-      const t = e.target;
-      if (t && t.closest && t.closest("input, textarea, select") && isMobile()) document.body.classList.add("kbd-open");
+      if (isTextField(e.target)) setKbd(true);
     };
     document.addEventListener("focusin", onFieldFocus);
-    document.addEventListener("focus", onFieldFocus, true);
+    // 移动端键盘收起时不一定有 focusout（点空白处焦点可能仍留在输入框），
+    // 用 pointerdown 兜底：按到非文本控件就立刻恢复底栏。
+    document.addEventListener("pointerdown", (e) => {
+      if (!isTextField(e.target)) setKbd(false);
+    }, true);
     document.addEventListener("focusout", () => {
-      setTimeout(() => {
-        const a = document.activeElement;
-        if (!a || !a.closest("input, textarea, select")) document.body.classList.remove("kbd-open");
-      }, 140);
+      setTimeout(() => setKbd(isTextField(document.activeElement)), 60);
     });
+    // 视口恢复原高度（键盘/选择器关闭）时兜底还原
+    if (window.visualViewport) {
+      window.visualViewport.addEventListener("resize", () => {
+        if (window.visualViewport.height >= window.innerHeight - 80) setKbd(false);
+      });
+    }
+    window.addEventListener("scroll", () => {
+      if (!isTextField(document.activeElement)) setKbd(false);
+    }, { passive: true });
 
     // 横竖屏切换后重新对齐当前视图
     window.addEventListener("resize", () => {
