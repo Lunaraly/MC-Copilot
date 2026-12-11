@@ -1,0 +1,111 @@
+{
+  "metadata": {
+    "startTime": 1733560000000,
+    "endTime": 1733560012000,
+    "interval": 4,
+    "platformMetadata": {
+      "type": 0,
+      "name": "Paper",
+      "version": "git-Paper-496 (MC: 1.20.4)",
+      "minecraftVersion": "1.20.4",
+      "sparkVersion": "1.10.53"
+    },
+    "platformStatistics": {
+      "tps": { "last1m": 12.4, "last5m": 14.1, "last15m": 17.2, "gameTargetTps": 20 },
+      "mspt": {
+        "last1m": { "mean": 78.2, "median": 71.5, "percentile95": 132.4, "max": 240.1 },
+        "last5m": { "mean": 69.8, "median": 64.2, "percentile95": 118.7, "max": 301.4 }
+      },
+      "memory": { "heap": { "used": 6200000000, "max": 8589934592 } },
+      "playerCount": 31
+    },
+    "sources": {
+      "ShopGUI+": { "name": "ShopGUI+", "version": "3.14.0" },
+      "EssentialsX": { "name": "EssentialsX", "version": "2.20.1" },
+      "WorldGuard": { "name": "WorldGuard", "version": "7.0.9" }
+    }
+  },
+  "classSources": {
+    "com.example.shop.ShopTask": "ShopGUI+",
+    "com.example.shop.gui.ShopMenu": "ShopGUI+"
+  },
+  "timeWindows": [12000],
+  "threads": [
+    {
+      "name": "Server thread",
+      "times": [12000],
+      "children": [
+        {
+          "className": "net.minecraft.server.MinecraftServer",
+          "methodName": "tickServer",
+          "times": [9800],
+          "children": [
+            {
+              "className": "net.minecraft.world.level.entity.EntityTickList",
+              "methodName": "forEach",
+              "times": [3900],
+              "children": [
+                {
+                  "className": "net.minecraft.world.entity.LivingEntity",
+                  "methodName": "tick",
+                  "times": [3100],
+                  "children": [
+                    {
+                      "className": "net.minecraft.world.entity.ai.goal.GoalSelector",
+                      "methodName": "tick",
+                      "times": [1400]
+                    },
+                    {
+                      "className": "net.minecraft.world.entity.Mob",
+                      "methodName": "serverAiStep",
+                      "times": [1100]
+                    }
+                  ]
+                },
+                {
+                  "className": "net.minecraft.world.entity.item.ItemEntity",
+                  "methodName": "tick",
+                  "times": [700]
+                }
+              ]
+            },
+            {
+              "className": "net.minecraft.world.level.Level",
+              "methodName": "tickBlockEntities",
+              "times": [1700],
+              "children": [
+                {
+                  "className": "net.minecraft.world.level.block.entity.HopperBlockEntity",
+                  "methodName": "tick",
+                  "times": [1200]
+                }
+              ]
+            },
+            {
+              "className": "net.minecraft.server.level.ServerChunkCache",
+              "methodName": "tick",
+              "times": [1500],
+              "children": [
+                {
+                  "className": "net.minecraft.server.level.ChunkMap",
+                  "methodName": "tick",
+                  "times": [1100]
+                }
+              ]
+            },
+            {
+              "className": "com.example.shop.ShopTask",
+              "methodName": "run",
+              "times": [1400]
+            }
+          ]
+        },
+        {
+          "className": "net.minecraft.server.network.ServerConnectionListener",
+          "methodName": "tick",
+          "times": [900]
+        }
+      ]
+    }
+  ]
+}

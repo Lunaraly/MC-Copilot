@@ -1,0 +1,23 @@
+[Unit]
+Description=MC Copilot - Minecraft Server AI Assistant
+After=network.target
+
+[Service]
+Type=simple
+User=mc-copilot
+Group=mc-copilot
+WorkingDirectory=/opt/mc-copilot
+# 前面加 - 表示文件不存在也不报错，首次安装时由 install.sh 生成
+EnvironmentFile=-/etc/mc-copilot.env
+ExecStart=/opt/mc-copilot/.venv/bin/uvicorn main:app --host 127.0.0.1 --port 8000 --proxy-headers --forwarded-allow-ips=127.0.0.1
+Restart=always
+RestartSec=3
+LimitNOFILE=65535
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+# ProtectSystem=full 下 /opt 只读，必须显式放开数据目录，否则站点配置/诊断记忆写不进去
+ReadWritePaths=/opt/mc-copilot/data
+
+[Install]
+WantedBy=multi-user.target

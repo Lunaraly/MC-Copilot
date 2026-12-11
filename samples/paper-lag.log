@@ -1,0 +1,72 @@
+[12:03:11] [Server thread/INFO]: Starting minecraft server version 1.20.4
+[12:03:11] [Server thread/INFO]: Loading properties
+[12:03:11] [Server thread/INFO]: Default game type: SURVIVAL
+[12:03:11] [Server thread/INFO]: This server is running Paper version git-Paper-497 (MC: 1.20.4) (Implementing API version 1.20.4-R0.1-SNAPSHOT)
+[12:03:12] [Server thread/INFO]: Server Ping Player Sample Count: 12
+[12:03:12] [Server thread/INFO]: Using 4 threads for Netty based IO
+[12:03:12] [Server thread/INFO]: [ChunkTaskScheduler] Chunk system is using 1 I/O threads, 3 worker threads, and gen parallelism of 1 threads
+[12:03:13] [Server thread/INFO]: Generating keypair
+[12:03:13] [Server thread/INFO]: Starting Minecraft server on *:25565
+[12:03:13] [Server thread/INFO]: Using epoll channel type
+[12:03:14] [Server thread/INFO]: Preparing level "world"
+[12:03:16] [Server thread/INFO]: Preparing start region for dimension minecraft:overworld
+[12:03:18] [Server thread/INFO]: Preparing spawn area: 12%
+[12:03:21] [Server thread/INFO]: Preparing spawn area: 63%
+[12:03:23] [Server thread/INFO]: Time elapsed: 7421 ms
+[12:03:24] [Server thread/INFO]: [Plugins] Prepared start of 18 plugins
+[12:03:24] [Server thread/INFO]: [LuckPerms] Enabling LuckPerms v5.4.102
+[12:03:24] [Server thread/INFO]: [LuckPerms] Loading configuration...
+[12:03:25] [Server thread/INFO]: [Vault] Enabling Vault v1.7.3-b131
+[12:03:25] [Server thread/INFO]: [Essentials] Enabling Essentials v2.20.1
+[12:03:25] [Server thread/ERROR]: [Essentials] Error occurred while enabling Essentials v2.20.1 (Is it up to date?)
+java.lang.NoSuchMethodError: 'net.kyori.adventure.text.Component net.kyori.adventure.text.serializer.legacy.LegacyComponentSerializer.deserialize(java.lang.String)'
+	at com.earth2me.essentials.utils.AdventureUtil.deserialize(AdventureUtil.java:41) ~[EssentialsX-2.20.1.jar:?]
+	at com.earth2me.essentials.User.setNickname(User.java:812) ~[EssentialsX-2.20.1.jar:?]
+	at com.earth2me.essentials.Essentials.onEnable(Essentials.java:118) ~[EssentialsX-2.20.1.jar:?]
+	at org.bukkit.plugin.java.JavaPlugin.setEnabled(JavaPlugin.java:281) ~[paper-api-1.20.4.jar:?]
+[12:03:25] [Server thread/INFO]: [Essentials] Disabling Essentials v2.20.1
+[12:03:26] [Server thread/INFO]: [CoreProtect] Enabling CoreProtect v22.2
+[12:03:26] [Server thread/INFO]: [CoreProtect] [CoreProtect] Using SQLite as the database backend.
+[12:03:27] [Server thread/INFO]: [AuthMe] Enabling AuthMe v5.6.0-b2450
+[12:03:27] [Server thread/INFO]: [AuthMe] SQLite Setup finished
+[12:03:28] [Server thread/INFO]: [WorldGuard] Enabling WorldGuard v7.0.9
+[12:03:29] [Server thread/INFO]: [Citizens] Enabling Citizens v2.0.33-SNAPSHOT
+[12:03:30] [Server thread/INFO]: Done (19.214s)! For help, type "help"
+[12:04:02] [Server thread/INFO]: Steve joined the game
+[12:04:03] [Server thread/INFO]: Alex joined the game
+[12:04:11] [Server thread/INFO]: <Steve> 有人吗
+[12:05:40] [Server thread/INFO]: Notch joined the game
+[12:09:12] [Server thread/WARN]: Can't keep up! Is the server overloaded? Running 1244ms or 24 ticks behind
+[12:09:44] [Server thread/WARN]: Can't keep up! Is the server overloaded? Running 2180ms or 43 ticks behind
+[12:10:02] [Server thread/WARN]: Can't keep up! Is the server overloaded? Running 3241ms or 64 ticks behind
+[12:10:31] [Server thread/WARN]: Can't keep up! Is the server overloaded? Running 1876ms or 37 ticks behind
+[12:11:05] [Server thread/ERROR]: Chunk file at world/region/r.-1.3.mca is missing
+[12:11:05] [Server thread/ERROR]: Failed to load chunk [12, -47] in world 'world'
+[12:11:09] [Server thread/WARN]: Alex lost connection: Timed out
+[12:11:09] [Server thread/INFO]: Alex left the game
+[12:11:10] [Server thread/ERROR]: io.netty.handler.timeout.ReadTimeoutException
+	at io.netty.handler.timeout.ReadTimeoutHandler.readTimedOut(ReadTimeoutHandler.java:98) ~[netty-handler-4.1.97.Final.jar:?]
+	at io.netty.channel.DefaultChannelPipeline.fireChannelRead(DefaultChannelPipeline.java:918) ~[netty-transport-4.1.97.Final.jar:?]
+[12:12:40] [Server thread/WARN]: Notch lost connection: Timed out
+[12:12:40] [Server thread/INFO]: Notch left the game
+[12:13:02] [Server thread/WARN]: Can't keep up! Is the server overloaded? Running 4102ms or 82 ticks behind
+[12:14:20] [Server thread/ERROR]: Could not pass event PlayerMoveEvent to Essentials v2.20.1
+java.lang.IllegalStateException: Plugin Essentials tried to register an alias that is already taken
+	at org.bukkit.plugin.SimplePluginManager.registerEvent(SimplePluginManager.java:481) ~[paper-api-1.20.4.jar:?]
+	at com.earth2me.essentials.EssentialsPlayerListener.<init>(EssentialsPlayerListener.java:64) ~[EssentialsX-2.20.1.jar:?]
+[12:15:00] [Server thread/INFO]: Steve issued server command: /spark tps
+[12:15:02] [Server thread/INFO]: [spark] TPS from last 1m, 5m, 15m: 11.42, 14.08, 16.21
+[12:16:44] [Server thread/WARN]: Can't keep up! Is the server overloaded? Running 2890ms or 57 ticks behind
+[12:18:10] [Server thread/INFO]: Steve issued server command: /spark entity
+[12:18:13] [Server thread/INFO]: [spark] 12844 entities in 3 dimensions (items: 8213)
+[12:19:22] [Server thread/INFO]: Steve issued server command: /kill @e[type=item]
+[12:19:22] [Server thread/INFO]: Killed 8190 entities
+[12:20:01] [Server thread/INFO]: [spark] TPS from last 1m, 5m, 15m: 17.86, 16.42, 16.88
+[12:21:30] [Server thread/WARN]: Can't keep up! Is the server overloaded? Running 1088ms or 21 ticks behind
+[12:24:02] [Server thread/INFO]: Saving the game (this may take a moment!)
+[12:24:03] [Server thread/INFO]: Saved the game
+[12:30:00] [Server thread/INFO]: Steve issued server command: /stop
+[12:30:01] [Server thread/INFO]: Stopping the server
+[12:30:02] [Server thread/INFO]: Stopping server
+[12:30:03] [Server thread/INFO]: Saving players
+[12:30:03] [Server thread/INFO]: Saving worlds

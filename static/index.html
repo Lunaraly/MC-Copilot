@@ -1,0 +1,728 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="theme-color" content="#070c0a" />
+<meta name="color-scheme" content="dark" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content" />
+<title>MC Copilot · Minecraft 服务器 AI 助手</title>
+<meta name="description" content="面向服主的 Minecraft 服务器 AI 助手：日志诊断、崩溃分析、状态探测、配置生成与运维工具。" />
+<link rel="icon" href="/favicon.ico" />
+<link rel="apple-touch-icon" href="/favicon.ico" />
+<link rel="stylesheet" href="/static/styles.css?v=20261212e" />
+</head>
+<body>
+<div class="app">
+  <aside class="sidebar">
+    <div class="brand">
+      <div class="brand-logo" id="brandLogo">
+        <svg width="22" height="22" viewBox="0 0 32 32" fill="none">
+          <path d="M5 11.5 16 6l11 5.5L16 17z" fill="#4ade80"/>
+          <path d="M5 11.5V21l11 5.5v-9.5z" fill="#22a35c"/>
+          <path d="M27 11.5V21L16 26.5v-9.5z" fill="#15803d"/>
+        </svg>
+      </div>
+      <div class="brand-txt">
+        <div class="brand-name" id="brandName">MC Copilot</div>
+        <div class="brand-sub" id="brandSub">服务器 AI 助手</div>
+      </div>
+    </div>
+
+    <nav class="nav">
+      <button class="nav-item active" data-view="dashboard">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
+        服务概览
+      </button>
+      <button class="nav-item" data-view="logs">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><path d="M9 13h6M9 17h4"/></svg>
+        日志诊断
+      </button>
+      <button class="nav-item" data-view="chat">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 11.5a8.4 8.4 0 0 1-9 8.4 9 9 0 0 1-3.8-.9L3 21l1.9-4.6A8.4 8.4 0 0 1 12 3a8.4 8.4 0 0 1 9 8.5z"/></svg>
+        AI 助手
+      </button>
+      <button class="nav-item" data-view="ping">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 12h4l2.5-7 4 14 2.5-7h5"/></svg>
+        服务器状态
+      </button>
+      <button class="nav-item" data-view="guide">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4.3-4.3"/><path d="M11 8.4v.01M11 11v2.6"/></svg>
+        连不上排查
+      </button>
+      <button class="nav-item" data-view="spark">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 19V11M10 19V5M16 19v-4M22 19V8"/></svg>
+        性能分析
+      </button>
+
+      <div class="nav-group">工具箱</div>
+      <button class="nav-item" data-view="config">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 6h16M4 12h16M4 18h16"/><circle cx="9" cy="6" r="2" fill="#0f1714"/><circle cx="15" cy="12" r="2" fill="#0f1714"/><circle cx="8" cy="18" r="2" fill="#0f1714"/></svg>
+        配置生成
+      </button>
+      <button class="nav-item" data-view="configcheck">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M9 12l2 2 4-4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h9"/></svg>
+        配置体检
+      </button>
+      <button class="nav-item" data-view="flags">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9l3 3-3 3M13 15h4"/></svg>
+        启动参数
+      </button>
+      <button class="nav-item" data-view="commands">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v15.5A2.5 2.5 0 0 1 17.5 21H4z"/><path d="M8 7h8M8 11h8M8 15h5"/></svg>
+        命令速查
+      </button>
+    </nav>
+
+    <div class="side-foot">
+      <div class="status-line"><span class="dot"></span><span id="engineStatus">本地诊断引擎就绪</span></div>
+      <button class="side-fb" id="btnFeedback" type="button" data-feedback="1">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M21 11.5a8.4 8.4 0 0 1-9 8.4 9 9 0 0 1-3.8-.9L3 21l1.9-4.6A8.4 8.4 0 0 1 12 3a8.4 8.4 0 0 1 9 8.5z"/><path d="M12 8.2v.01M12 11v3.2"/></svg>
+        <span>意见反馈</span>
+      </button>
+      <div class="side-tip">全部功能免费开放，无需注册，日志不会上传到第三方。</div>
+    </div>
+  </aside>
+
+  <main>
+    <header class="topbar">
+      <div>
+        <h1 id="pageTitle">服务概览</h1>
+        <p id="pageSub">上传日志，30 秒定位问题</p>
+      </div>
+      <div class="top-actions"></div>
+    </header>
+
+    <div class="content">
+
+      <!-- ================= 概览 ================= -->
+      <section class="view active" id="view-dashboard">
+        <div class="hero">
+          <div class="hero-badges">
+            <span class="pill">● 本地诊断引擎</span>
+            <span class="pill blue">51 条规则 · MC 1.7–1.21</span>
+            <span class="pill gray">无需 API Key</span>
+          </div>
+          <h2>把日志丢进来，<br />30 秒告诉你服务器哪里坏了</h2>
+          <p>自动识别内存溢出、模组冲突、插件报错、区块损坏、端口占用等问题，给出可直接执行的修复步骤，并生成一份可转发的诊断报告。</p>
+          <div class="hero-actions">
+            <button class="btn primary" id="heroUpload">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 16V4"/><path d="M7 9l5-5 5 5"/><path d="M4 20h16"/></svg>
+              上传日志文件
+            </button>
+            <button class="btn ghost" id="heroPing">探测服务器状态</button>
+          </div>
+
+          <div class="hero-visual" aria-hidden="true">
+            <div class="hv-window">
+              <div class="hv-head">
+                <span class="hv-dot r"></span><span class="hv-dot y"></span><span class="hv-dot g"></span>
+                <span class="hv-name">latest.log</span>
+                <span class="hv-live">● 实时</span>
+              </div>
+              <div class="hv-body">
+                <div class="hv-line"><span class="hv-t">12:03:25</span><em class="w">WARN</em>Can't keep up! Running 3241ms behind</div>
+                <div class="hv-line"><span class="hv-t">12:11:05</span><em class="e">ERROR</em>Chunk file r.-1.3.mca is missing</div>
+                <div class="hv-line"><span class="hv-t">12:11:10</span><em class="e">ERROR</em>ReadTimeoutException</div>
+                <div class="hv-line"><span class="hv-t">12:15:02</span><em class="i">INFO</em>TPS 1m,5m,15m: 11.42, 14.08, 16.21</div>
+                <div class="hv-verdict">
+                  <span class="hv-score">43</span>
+                  <div>
+                    <div class="hv-verdict-t">检出 5 类问题</div>
+                    <div class="hv-verdict-s">区块损坏 · 掉刻 · 插件 API 不兼容</div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div id="dashEmpty" class="mt20">
+          <div class="flex between aic mb12">
+            <div>
+              <div class="kicker">没有日志？先看三个真实案例</div>
+              <div class="small dim mt8">点击任意示例，立即看到完整诊断结果。</div>
+            </div>
+          </div>
+          <div class="grid c3">
+            <button class="card sample-card" data-sample="paper-lag" style="text-align:left;cursor:pointer">
+              <div class="flex between aic">
+                <span class="badge sev-high">性能 / 插件</span>
+                <span class="small dim">Paper 1.20.4</span>
+              </div>
+              <div style="font-size:14.5px;font-weight:650;margin-top:12px">卡顿 + 插件报错</div>
+              <div class="small dim mt8" style="line-height:1.65">TPS 掉到 11、掉落物 8000+、Essentials 版本不兼容、区块文件缺失</div>
+              <div class="mt12 small" style="color:#4ade80">查看诊断 →</div>
+            </button>
+            <button class="card sample-card" data-sample="fabric-conflict" style="text-align:left;cursor:pointer">
+              <div class="flex between aic">
+                <span class="badge sev-critical">模组 / 崩溃</span>
+                <span class="small dim">Fabric 1.19.2</span>
+              </div>
+              <div style="font-size:14.5px;font-weight:650;margin-top:12px">模组冲突启动崩溃</div>
+              <div class="small dim mt8" style="line-height:1.65">OptiFine 与 Sodium 冲突、缺 Flywheel 前置、Mixin 注入失败、模组重复</div>
+              <div class="mt12 small" style="color:#4ade80">查看诊断 →</div>
+            </button>
+            <button class="card sample-card" data-sample="oom-watchdog" style="text-align:left;cursor:pointer">
+              <div class="flex between aic">
+                <span class="badge sev-critical">内存 / 系统</span>
+                <span class="small dim">Paper 1.16.5</span>
+              </div>
+              <div style="font-size:14.5px;font-weight:650;margin-top:12px">内存耗尽 + 磁盘写满</div>
+              <div class="small dim mt8" style="line-height:1.65">堆内存耗尽、Metaspace 溢出、看门狗强杀、磁盘无可用空间</div>
+              <div class="mt12 small" style="color:#4ade80">查看诊断 →</div>
+            </button>
+          </div>
+
+          <div class="grid c4 mt16">
+            <div class="card pad-sm">
+              <div class="card-title"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/></svg>日志诊断</div>
+              <div class="small dim mt8">上传 latest.log 或 crash-report，自动定位根因，附日志原文证据。</div>
+            </div>
+            <div class="card pad-sm">
+              <div class="card-title"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 11.5a8.4 8.4 0 0 1-9 8.4 9 9 0 0 1-3.8-.9L3 21l1.9-4.6A8.4 8.4 0 0 1 12 3a8.4 8.4 0 0 1 9 8.5z"/></svg>AI 助手</div>
+              <div class="small dim mt8">内置 30 篇运维知识库，回答会引用刚分析出的日志结论。</div>
+            </div>
+            <div class="card pad-sm">
+              <div class="card-title"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 12h4l2.5-7 4 14 2.5-7h5"/></svg>状态探测</div>
+              <div class="small dim mt8">真实 Minecraft 协议握手，读取 MOTD、在线人数、版本与延迟。</div>
+            </div>
+            <div class="card pad-sm">
+              <div class="card-title"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 6h16M4 12h16M4 18h16"/></svg>运维工具</div>
+              <div class="small dim mt8">配置生成、配置体检、Aikar 启动参数、命令速查一站搞定。</div>
+            </div>
+          </div>
+        </div>
+
+        <div id="dashResult" class="hidden">
+          <div class="grid dash-top" id="dashTop">
+            <div class="card">
+              <div class="card-head">
+                <div class="card-title">健康评分</div>
+                <div class="flex aic gap8">
+                  <span class="small dim" id="dashTime"></span>
+                  <button class="btn sm ghost" id="btnRedo">重新诊断</button>
+                </div>
+              </div>
+              <div class="score-wrap">
+                <div class="ring">
+                  <svg width="132" height="132" viewBox="0 0 132 132">
+                    <circle class="ring-track" cx="66" cy="66" r="54" fill="none" stroke-width="9"/>
+                    <circle class="ring-bar" id="ringBar" cx="66" cy="66" r="54" fill="none" stroke-width="9" stroke-linecap="round" stroke-dasharray="339.29" stroke-dashoffset="339.29"/>
+                  </svg>
+                  <div class="ring-text">
+                    <div class="ring-num" id="ringNum">--</div>
+                    <div class="ring-den">/ 100</div>
+                  </div>
+                </div>
+                <div class="score-body">
+                  <h3 id="dashHeadline">—</h3>
+                  <p id="dashSubline"></p>
+                  <div class="flex gap6 wrap mt12" id="dashBadges"></div>
+                </div>
+              </div>
+            </div>
+            <div class="card">
+              <div class="card-head"><div class="card-title">服务端信息</div></div>
+              <div id="dashServer" class="grid" style="gap:9px"></div>
+              <div class="small dim mt12" id="dashCompat" style="line-height:1.6;font-size:11.5px"></div>
+            </div>
+          </div>
+
+          <div class="grid c4 mt16" id="dashStats"></div>
+
+          <div class="dash-bottom mt16">
+            <div class="card">
+              <div class="card-head"><div class="card-title">负载时间线</div><span class="small dim">tick 延迟</span></div>
+              <div id="dashChart"></div>
+            </div>
+            <div class="card">
+              <div class="card-head">
+                <div class="card-title">优先处理</div>
+                <button class="btn sm ghost" id="dashMore">查看全部 →</button>
+              </div>
+              <div id="dashIssues"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ================= 日志诊断 ================= -->
+      <section class="view" id="view-logs">
+        <div class="split">
+          <div>
+            <div class="card">
+              <div class="card-head">
+                <div class="card-title">日志输入</div>
+                <span class="small dim">支持多文件 · MC 1.7–1.21 全版本</span>
+              </div>
+              <div class="drop" id="dropzone">
+                <div class="drop-icon">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M12 16V4"/><path d="M7 9l5-5 5 5"/><path d="M4 20h16"/></svg>
+                </div>
+                <strong>拖入日志文件，或点击选择</strong>
+                <span>latest.log / crash-report / debug.log，单次最大 12MB</span>
+                <input type="file" id="fileInput" multiple accept=".log,.txt,.gz,.json" class="hidden" />
+              </div>
+              <div class="filelist" id="fileList"></div>
+
+              <div class="flex between aic mt16 mb12">
+                <span class="small dim">或直接粘贴日志内容</span>
+                <button class="btn sm ghost" id="btnPasteToggle">展开</button>
+              </div>
+              <div id="pasteWrap" class="hidden">
+                <textarea class="textarea" id="logText" placeholder="[12:03:25] [Server thread/ERROR]: ...&#10;把 latest.log 的关键片段粘贴到这里"></textarea>
+              </div>
+
+              <div class="flex gap8 mt16">
+                <button class="btn primary" id="btnAnalyze" style="flex:1">开始诊断</button>
+                <button class="btn ghost" id="btnClear">清空</button>
+              </div>
+
+              <div class="divider"></div>
+              <div class="kicker mb12">载入示例</div>
+              <div class="flex wrap gap6">
+                <button class="btn sm ghost" data-sample="paper-lag">卡顿 + 插件</button>
+                <button class="btn sm ghost" data-sample="fabric-conflict">模组冲突</button>
+                <button class="btn sm ghost" data-sample="oom-watchdog">内存耗尽</button>
+              </div>
+            </div>
+
+            <div class="card mt16">
+              <div class="card-title mb12">诊断说明</div>
+              <div class="small dim" style="line-height:1.75">
+                引擎按 51 条故障规则逐行匹配，自动识别 Vanilla / Bukkit / Spigot / Paper / Purpur / Fabric / Forge / NeoForge 六种日志前缀，只识别<strong style="color:#b9d6c6">已知模式</strong>，不会上传日志到任何第三方服务。
+                若问题未被命中，可在「AI 助手」中接入大模型进一步分析。
+              </div>
+            </div>
+          </div>
+
+          <div id="logResult">
+            <div class="card">
+              <div class="empty-state">
+                <div class="drop-icon" style="margin-bottom:14px">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><path d="M9 13h6M9 17h4"/></svg>
+                </div>
+                <h3>等待日志</h3>
+                <p>上传文件或载入示例后，这里会显示完整诊断结果。</p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ================= AI 助手 ================= -->
+      <section class="view" id="view-chat">
+        <div class="card chat-card">
+          <div class="chat-head">
+            <div class="chat-head-left">
+              <span class="chat-tip">回答会结合最近一次日志诊断</span>
+              <span class="chat-scope" title="只处理《我的世界》服务器与游戏相关的技术问题">仅回答 Minecraft 相关问题</span>
+            </div>
+            <button class="btn sm ghost" id="btnClearChat">清空对话</button>
+          </div>
+          <div class="chat-shell">
+            <div class="chat-log" id="chatLog"></div>
+            <div class="chat-input-wrap">
+              <div class="suggest" id="chatSuggest"></div>
+              <div class="chat-input">
+                <textarea id="chatInput" rows="1" placeholder="请描述你需要咨询的问题"></textarea>
+                <button class="btn primary" id="btnSend" style="height:34px">发送</button>
+              </div>
+              <div class="chat-hint">
+                <span>Enter 发送 · Shift+Enter 换行</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ================= 服务器状态 ================= -->
+      <section class="view" id="view-ping">
+        <div class="grid ping-grid">
+          <div class="card">
+            <div class="card-head"><div class="card-title">探测目标</div></div>
+            <div class="field">
+              <label class="label">服务器地址</label>
+              <input class="input" id="pingHost" placeholder="play.example.com 或服务器 IP" />
+            </div>
+            <div class="field">
+              <label class="label">端口</label>
+              <input class="input" id="pingPort" type="number" value="25565" min="1" max="65535" />
+            </div>
+            <button class="btn primary" id="btnPing" style="width:100%">开始探测</button>
+            <div class="note mt12">
+              使用标准 Minecraft Server List Ping 协议真实握手，<b>不需要服务器开启 Query</b>，也不会留下登录记录。若域名配了 SRV 记录，请直接填域名。
+            </div>
+          </div>
+
+          <div id="pingResult">
+            <div class="card">
+              <div class="empty-state">
+                <div class="drop-icon" style="margin-bottom:14px">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3 12h4l2.5-7 4 14 2.5-7h5"/></svg>
+                </div>
+                <h3>尚未探测</h3>
+                <p>输入地址后点击「开始探测」，可读取 MOTD、在线人数与延迟。</p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ================= 连不上排查 ================= -->
+      <section class="view" id="view-guide">
+        <div class="card guide-card">
+          <div class="guide-head">
+            <div>
+              <h2 class="guide-title">玩家连不上？按现象走一遍</h2>
+              <p class="guide-sub">选最接近的表现，一步步缩小范围，最后给出具体检查项和命令。</p>
+            </div>
+            <button class="btn sm ghost" id="btnGuideReset">重新开始</button>
+          </div>
+          <div id="guideFlow" class="guide-flow"></div>
+        </div>
+        <div class="card mt16">
+          <div class="card-title mb12">常用自检命令</div>
+          <div class="small dim" style="line-height:2">
+            <code class="inline-code">ss -tlnp | grep 25565</code> 端口是否在监听 ·
+            <code class="inline-code">sudo ufw status</code> 系统防火墙 ·
+            <code class="inline-code">nslookup 你的域名</code> 域名解析
+          </div>
+        </div>
+      </section>
+
+      <!-- ================= 性能分析 ================= -->
+      <section class="view" id="view-spark">
+        <div class="card">
+          <div class="card-head">
+            <div class="card-title">Spark 性能报告</div>
+            <span class="pill gray">/spark profiler</span>
+          </div>
+          <div class="spark-form">
+            <div class="field spark-field">
+              <label class="label">报告链接或 ID</label>
+              <input class="input" id="sparkUrl" placeholder="https://spark.lucko.me/AbCdEf1234" autocomplete="off" />
+            </div>
+            <button class="btn primary" id="btnSpark">开始分析</button>
+            <button class="btn ghost" id="btnSparkDemo">看示例</button>
+          </div>
+          <div class="note mt12">
+            在服务器控制台执行 <code>spark profiler start --timeout 120</code>，卡顿复现后执行
+            <code>spark profiler stop</code>，把输出的链接粘贴到上面。报告直接在你这台服务器上解析，不会转存到别处。
+          </div>
+        </div>
+
+        <div id="sparkResult" class="mt16">
+          <div class="card">
+            <div class="empty-state">
+              <div class="drop-icon" style="margin-bottom:14px">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 19V11M10 19V5M16 19v-4M22 19V8"/></svg>
+              </div>
+              <h3>还没有分析报告</h3>
+              <p>粘贴 Spark 链接，30 秒内告诉你主线程的时间被谁吃掉了。点「看示例」可以先看效果。</p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ================= 配置体检 ================= -->
+      <section class="view" id="view-configcheck">
+        <div class="split">
+          <div>
+            <div class="card">
+              <div class="card-head">
+                <div class="card-title">配置文件</div>
+                <span class="small dim">4 种配置 · 本地解析</span>
+              </div>
+              <div class="drop" id="cfgDrop">
+                <div class="drop-icon">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M12 16V4"/><path d="M7 9l5-5 5 5"/><path d="M4 20h16"/></svg>
+                </div>
+                <strong>拖入配置文件，或点击选择</strong>
+                <span>server.properties / paper-global.yml / spigot.yml / bukkit.yml</span>
+                <input type="file" id="cfgInput" multiple accept=".properties,.yml,.yaml,.txt" class="hidden" />
+              </div>
+              <div class="filelist" id="cfgFileList"></div>
+
+              <div class="flex between aic mt16 mb12">
+                <span class="small dim">或粘贴内容</span>
+                <select class="input cfg-kind" id="cfgKind">
+                  <option value="server.properties">server.properties</option>
+                  <option value="paper-global.yml">paper-global.yml</option>
+                  <option value="spigot.yml">spigot.yml</option>
+                  <option value="bukkit.yml">bukkit.yml</option>
+                </select>
+              </div>
+              <textarea class="textarea" id="cfgText" placeholder="view-distance=16&#10;online-mode=false&#10;max-tick-time=-1"></textarea>
+
+              <div class="flex gap8 mt16">
+                <button class="btn primary" id="btnCfgCheck" style="flex:1">开始体检</button>
+                <button class="btn ghost" id="btnCfgDemo">载入示例</button>
+                <button class="btn ghost" id="btnCfgClear">清空</button>
+              </div>
+            </div>
+
+            <div class="card mt16">
+              <div class="card-title mb12">检查什么</div>
+              <div class="small dim" style="line-height:1.75">
+                视距与模拟距离、Watchdog、网络压缩、正版验证、RCON 与 Query 暴露、
+                实体激活范围、生成上限、自动保存频率、存档实体限制等 20 项。
+                只做文本解析，文件不会离开这台服务器，也不会写入磁盘。
+              </div>
+            </div>
+          </div>
+
+          <div id="cfgResult">
+            <div class="card">
+              <div class="empty-state">
+                <div class="drop-icon" style="margin-bottom:14px">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M9 12l2 2 4-4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h9"/></svg>
+                </div>
+                <h3>等待配置文件</h3>
+                <p>上传 server.properties 就能出结果，补上 paper / spigot 配置检查更全。</p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ================= 配置生成 ================= -->
+      <section class="view" id="view-config">
+        <div class="split">
+          <div class="card">
+            <div class="card-head"><div class="card-title">server.properties</div></div>
+            <div class="field">
+              <label class="label">预设</label>
+              <select class="select" id="cfgPreset">
+                <option value="survival">生存服务器（推荐）</option>
+                <option value="creative">创造 / 建筑服</option>
+                <option value="rpg">RPG / 冒险服</option>
+                <option value="modded">模组服</option>
+                <option value="network">群组子服</option>
+              </select>
+            </div>
+            <div class="field">
+              <label class="label">MOTD（支持 § 颜色代码）</label>
+              <input class="input" id="cfgMotd" value="§a生存服 §7| §e1.20.4 §7| §f欢迎加入" />
+            </div>
+            <div class="row">
+              <div class="field">
+                <label class="label">最大玩家数</label>
+                <input class="input" id="cfgMaxPlayers" type="number" value="30" />
+              </div>
+              <div class="field">
+                <label class="label">世界名称</label>
+                <input class="input" id="cfgLevelName" value="world" />
+              </div>
+            </div>
+            <div class="field">
+              <label class="label">视距 <span class="mono" id="cfgViewVal" style="color:#4ade80">8</span>（越高越吃带宽）</label>
+              <input type="range" id="cfgView" min="4" max="16" value="8" />
+            </div>
+            <div class="field">
+              <label class="label">模拟距离 <span class="mono" id="cfgSimVal" style="color:#4ade80">6</span>（越高越吃 CPU）</label>
+              <input type="range" id="cfgSim" min="3" max="12" value="6" />
+            </div>
+            <div class="row">
+              <div class="field">
+                <label class="label">难度</label>
+                <select class="select" id="cfgDifficulty">
+                  <option>peaceful</option><option>easy</option><option selected>normal</option><option>hard</option>
+                </select>
+              </div>
+              <div class="field">
+                <label class="label">默认模式</label>
+                <select class="select" id="cfgGamemode">
+                  <option>survival</option><option>creative</option><option>adventure</option><option>spectator</option>
+                </select>
+              </div>
+            </div>
+            <div class="row">
+              <div class="field">
+                <label class="label">正版验证</label>
+                <select class="select" id="cfgOnline">
+                  <option value="true" selected>开启（正版）</option>
+                  <option value="false">关闭（离线，需 AuthMe）</option>
+                </select>
+              </div>
+              <div class="field">
+                <label class="label">白名单</label>
+                <select class="select" id="cfgWhitelist">
+                  <option value="true" selected>开启</option>
+                  <option value="false">关闭</option>
+                </select>
+              </div>
+            </div>
+            <div class="row">
+              <div class="field">
+                <label class="label">PvP</label>
+                <select class="select" id="cfgPvp"><option value="true" selected>允许</option><option value="false">禁止</option></select>
+              </div>
+              <div class="field">
+                <label class="label">允许飞行</label>
+                <select class="select" id="cfgFlight"><option value="false" selected>禁止</option><option value="true">允许</option></select>
+              </div>
+            </div>
+            <button class="btn primary" id="btnGenConfig" style="width:100%">生成配置</button>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <div class="card-title">生成的配置</div>
+              <div class="flex gap6">
+                <button class="btn sm ghost" id="btnCopyConfig">复制</button>
+                <button class="btn sm ghost" id="btnDownloadConfig">下载</button>
+              </div>
+            </div>
+            <pre class="codebox" id="cfgOutput" style="max-height:640px;overflow:auto;white-space:pre-wrap">点击「生成配置」查看结果</pre>
+            <div class="note mt12" id="cfgHint">提示：修改后需重启服务端生效；不要用 /reload 重载 server.properties。</div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ================= 启动参数 ================= -->
+      <section class="view" id="view-flags">
+        <div class="split">
+          <div class="card">
+            <div class="card-head"><div class="card-title">启动参数生成器</div></div>
+            <div class="field">
+              <label class="label">分配内存 <span class="mono" id="ramVal" style="color:#4ade80">4 GB</span></label>
+              <input type="range" id="ramRange" min="1" max="32" value="4" />
+              <div class="flex between small dim mt8"><span>1 GB</span><span>32 GB</span></div>
+            </div>
+            <div class="row">
+              <div class="field">
+                <label class="label">Java 版本</label>
+                <select class="select" id="javaVer">
+                  <option value="21">Java 21 · 1.20.5+</option>
+                  <option value="17" selected>Java 17 · 1.17–1.20.4</option>
+                  <option value="8">Java 8 · ≤1.16.5</option>
+                </select>
+              </div>
+              <div class="field">
+                <label class="label">服务端 jar</label>
+                <input class="input" id="jarName" value="server.jar" />
+              </div>
+            </div>
+            <div class="field">
+              <label class="label">系统</label>
+              <select class="select" id="osType">
+                <option value="linux" selected>Linux（start.sh）</option>
+                <option value="windows">Windows（start.bat）</option>
+              </select>
+            </div>
+            <button class="btn primary" id="btnGenFlags" style="width:100%">生成启动脚本</button>
+            <div class="note mt12">
+              Aikar 参数针对 Minecraft 的对象分配特性调优 G1GC，能显著减少 Full GC 造成的卡顿尖峰。超过 12G 内存时新年代比例会自动调整。
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <div class="card-title">启动脚本</div>
+              <div class="flex gap6">
+                <button class="btn sm ghost" id="btnCopyFlags">复制</button>
+                <button class="btn sm ghost" id="btnDownloadFlags">下载</button>
+              </div>
+            </div>
+            <pre class="codebox" id="flagsOutput" style="max-height:420px;overflow:auto;white-space:pre-wrap;word-break:break-word">调整参数后点击生成</pre>
+            <div class="divider"></div>
+            <div class="kicker mb12">参数说明</div>
+            <div id="flagsExplain" class="small" style="color:#9db6a9;line-height:1.85"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ================= 命令速查 ================= -->
+      <section class="view" id="view-commands">
+        <div class="card">
+          <div class="flex between aic gap12 wrap mb12">
+            <div class="card-title">Minecraft 常用命令</div>
+            <input class="input" id="cmdSearch" placeholder="搜索命令或用途…" style="max-width:280px" />
+          </div>
+          <div class="flex wrap gap6 mb16" id="cmdCats"></div>
+          <div style="overflow-x:auto">
+            <table class="table">
+              <thead><tr><th style="width:38%">命令</th><th>说明</th><th style="width:90px">权限</th></tr></thead>
+              <tbody id="cmdBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+    </div>
+
+    <footer class="site-foot" id="siteFoot" hidden>
+      <div class="foot-inner">
+        <div class="foot-copy" id="footCopy"></div>
+        <div class="foot-links" id="footLinks"></div>
+        <button class="foot-fb" type="button" data-feedback="1">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M21 11.5a8.4 8.4 0 0 1-9 8.4 9 9 0 0 1-3.8-.9L3 21l1.9-4.6A8.4 8.4 0 0 1 12 3a8.4 8.4 0 0 1 9 8.5z"/></svg>
+          <span>意见反馈</span>
+        </button>
+      </div>
+    </footer>
+  </main>
+</div>
+
+<!-- 意见反馈：桌面居中弹窗，手机自动变底部抽屉 -->
+<div class="modal fb-modal" id="fbModal" aria-hidden="true">
+  <div class="modal-box fb-box" role="dialog" aria-modal="true" aria-labelledby="fbTitle">
+    <div class="fb-grip" aria-hidden="true"></div>
+    <div class="modal-head">
+      <div>
+        <h3 id="fbTitle">意见反馈</h3>
+        <p id="fbSub">用一句话说说遇到的问题，或者你希望加什么功能</p>
+      </div>
+      <button class="x-btn" id="fbClose" type="button" aria-label="关闭">×</button>
+    </div>
+
+    <form id="fbForm" novalidate>
+      <div class="fb-types" role="radiogroup" aria-label="反馈类型">
+        <button class="fb-type active" type="button" role="radio" aria-checked="true" data-fb-type="bug">问题反馈</button>
+        <button class="fb-type" type="button" role="radio" aria-checked="false" data-fb-type="idea">功能建议</button>
+        <button class="fb-type" type="button" role="radio" aria-checked="false" data-fb-type="content">内容纠错</button>
+        <button class="fb-type" type="button" role="radio" aria-checked="false" data-fb-type="other">其他</button>
+      </div>
+
+      <div class="field fb-field">
+        <label class="label" for="fbContent">具体内容<span class="fb-count" id="fbCount">0 / 1000</span></label>
+        <textarea class="textarea fb-textarea" id="fbContent" rows="5" maxlength="1000"
+          placeholder="例如：Paper 1.20.4 上传日志后提示解析失败，日志里有一行 java.lang.OutOfMemoryError"></textarea>
+        <div class="hint" id="fbHint">至少 5 个字。描述越具体，越容易复现。</div>
+      </div>
+
+      <div class="field fb-field">
+        <label class="label" for="fbContact">联系方式<span class="fb-opt">选填</span></label>
+        <input class="input" id="fbContact" type="text" maxlength="80" autocomplete="off"
+          placeholder="邮箱 / QQ / 微信，方便回复你" />
+      </div>
+
+      <!-- 蜜罐：正常用户看不到也不会填 -->
+      <div class="fb-hp" aria-hidden="true"><input type="text" id="fbWebsite" tabindex="-1" autocomplete="off" /></div>
+
+      <p class="fb-note">提交时会附带当前页面、屏幕尺寸与浏览器版本，仅用于定位问题；反馈内容不会公开展示。</p>
+
+      <div class="fb-actions">
+        <button class="btn primary" type="submit" id="fbSubmit">提交反馈</button>
+        <button class="btn ghost" type="button" id="fbCancel">取消</button>
+        <span class="test-result" id="fbResult"></span>
+      </div>
+    </form>
+
+    <div class="fb-done" id="fbDone" hidden>
+      <div class="fb-done-icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M4 12.5l5 5L20 6.5"/></svg>
+      </div>
+      <h4>已收到，谢谢你的反馈</h4>
+      <p>受理编号 <b id="fbNo">—</b>。如果留了联系方式，我们会尽量回复你。</p>
+      <button class="btn primary" type="button" id="fbDoneClose">好的</button>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script src="/static/app.js?v=20261212e"></script>
+</body>
+</html>

@@ -1,0 +1,42 @@
+[02:11:03] [Server thread/INFO]: Starting minecraft server version 1.16.5
+[02:11:03] [Server thread/INFO]: This server is running Paper version git-Paper-794 (MC: 1.16.5) (Implementing API version 1.16.5-R0.1-SNAPSHOT)
+[02:11:04] [Server thread/INFO]: Java version: 1.8.0_381, vendor: Oracle Corporation
+[02:11:04] [Server thread/INFO]: OS: Linux, arch: amd64
+[02:11:05] [Server thread/INFO]: Preparing level "world"
+[02:11:12] [Server thread/INFO]: [Plugins] Prepared start of 43 plugins
+[02:11:13] [Server thread/INFO]: [Dynmap] Enabling Dynmap v3.4
+[02:11:14] [Server thread/INFO]: [Dynmap] 1284 chunks are visible
+[02:11:16] [Server thread/INFO]: [ClearLag] Enabling ClearLag v2.10.4
+[02:11:18] [Server thread/INFO]: [Shopkeepers] Enabling Shopkeepers v2.0.19
+[02:11:21] [Server thread/INFO]: Done (18.441s)! For help, type "help"
+[02:31:02] [Server thread/WARN]: Can't keep up! Is the server overloaded? Running 2210ms or 44 ticks behind
+[02:35:44] [Server thread/WARN]: Can't keep up! Is the server overloaded? Running 5670ms or 113 ticks behind
+[02:36:10] [Server thread/WARN]: Can't keep up! Is the server overloaded? Running 8123ms or 162 ticks behind
+[02:36:44] [Server thread/WARN]: Alex joined the game
+[02:37:02] [Server thread/WARN]: Can't keep up! Is the server overloaded? Running 12044ms or 240 ticks behind
+[02:37:40] [Server thread/ERROR]: java.lang.OutOfMemoryError: GC overhead limit exceeded
+	at java.util.Arrays.copyOf(Arrays.java:3332) ~[?:1.8.0_381]
+	at net.minecraft.server.v1_16_R3.PacketPlayOutMapChunk.<init>(PacketPlayOutMapChunk.java:112) ~[patched_1.16.5.jar:git-Paper-794]
+[02:37:41] [Server thread/WARN]: [Dynmap] Exception in async task
+[02:38:02] [Server thread/ERROR]: java.lang.OutOfMemoryError: Java heap space
+[02:38:02] [Server thread/ERROR]: Exception ticking world
+java.lang.OutOfMemoryError: Java heap space
+	at net.minecraft.server.v1_16_R3.ChunkRegionLoader.saveChunk(ChunkRegionLoader.java:284) ~[patched_1.16.5.jar:git-Paper-794]
+	at net.minecraft.server.v1_16_R3.Chunk.<init>(Chunk.java:1024) ~[patched_1.16.5.jar:git-Paper-794]
+[02:38:02] [Server thread/WARN]: Failed to save chunk [34, -19]
+[02:38:10] [Server thread/ERROR]: Watchdog Thread: Server has not responded for 62 seconds. Considering it to be crashed, server will forcibly shutdown.
+[02:38:10] [Server thread/ERROR]: Server thread dump (Look for threads other than listed here):
+------------------------------[ Server thread ]------------------------------
+	at java.util.Arrays.copyOf(Arrays.java:3332)
+	at net.minecraft.server.v1_16_R3.PacketPlayOutMapChunk.<init>(PacketPlayOutMapChunk.java:112)
+	at net.minecraft.server.v1_16_R3.PlayerChunkMap.playerChunkLoad(PlayerChunkMap.java:812)
+------------------------------[ Dynmap render thread ]------------------------------
+	at org.dynmap.hdmap.HDMap.render(HDMap.java:242)
+[02:38:11] [Server thread/ERROR]: java.lang.OutOfMemoryError: Metaspace
+[02:38:12] [Server thread/WARN]: net.minecraft.server.v1_16_R3.MinecraftServer: Cannot allocate memory
+[02:38:12] [Server thread/WARN]: java.io.IOException: No space left on device
+	at java.io.FileOutputStream.writeBytes(Native Method) ~[?:1.8.0_381]
+	at net.minecraft.server.v1_16_R3.RegionFileCache.write(RegionFileCache.java:214) ~[patched_1.16.5.jar:git-Paper-794]
+[02:38:13] [Server thread/ERROR]: java.lang.OutOfMemoryError: unable to create new native thread
+[02:38:14] [Server thread/ERROR]: Failed to save world
+[02:38:14] [Server thread/ERROR]: Stopping server due to watchdog

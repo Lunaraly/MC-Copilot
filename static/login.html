@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="theme-color" content="#070c0a" />
+<meta name="color-scheme" content="dark" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content" />
+<title>管理员登录 · MC Copilot</title>
+<meta name="robots" content="noindex" />
+<link rel="icon" href="/favicon.ico" />
+<link rel="apple-touch-icon" href="/favicon.ico" />
+<link rel="stylesheet" href="/static/login.css?v=20261210a" />
+</head>
+<body>
+<div class="stage">
+  <div class="grid-bg" aria-hidden="true"></div>
+  <div class="orb orb-a" aria-hidden="true"></div>
+  <div class="orb orb-b" aria-hidden="true"></div>
+
+  <main class="shell">
+    <section class="intro">
+      <div class="brand">
+        <span class="logo" aria-hidden="true">
+          <svg viewBox="0 0 32 32" fill="none">
+            <path d="M5 11.5 16 6l11 5.5L16 17z" fill="#4ade80"/>
+            <path d="M5 11.5V21l11 5.5v-9.5z" fill="#22a35c"/>
+            <path d="M27 11.5V21L16 26.5v-9.5z" fill="#1a6b3d"/>
+          </svg>
+        </span>
+        <div class="brand-txt">
+          <b>MC Copilot</b>
+          <small>Minecraft 服务器 AI 助手</small>
+        </div>
+      </div>
+
+      <h1>把服务器<br /><span>交给自己人</span>看管</h1>
+      <p class="lead">日志诊断、崩溃定位、状态探测、配置生成，一个面板全搞定。</p>
+
+      <ul class="feats">
+        <li>
+          <i><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M13 2 4.5 13.5H11l-1 8.5 9-12h-6.5z"/></svg></i>
+          <div><b>50+ 故障模式</b><span>OOM、Mixin 冲突、区块损坏，30 秒定位根因</span></div>
+        </li>
+        <li>
+          <i><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M3 12h4l2.5-7 4 14 2.5-7h5"/></svg></i>
+          <div><b>真实 SLP 握手</b><span>读 MOTD、在线人数、版本与延迟，不是简单 ping</span></div>
+        </li>
+        <li>
+          <i><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><rect x="4" y="10" width="16" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg></i>
+          <div><b>数据不出你的机器</b><span>密码与会话只保存在本机，不经过第三方</span></div>
+        </li>
+      </ul>
+
+      <div class="term" aria-hidden="true">
+        <div class="term-bar">
+          <span class="d r"></span><span class="d y"></span><span class="d g"></span>
+          <em>latest.log · 正在分析</em>
+        </div>
+        <div class="term-body">
+          <p><span class="t">08:12:03</span><span class="tag w">WARN</span>Can't keep up! Is the server overloaded?</p>
+          <p><span class="t">08:12:04</span><span class="tag e">ERROR</span>java.lang.OutOfMemoryError: Java heap space</p>
+          <p><span class="t">08:12:04</span><span class="tag i">INFO</span>Picked up JAVA_TOOL_OPTIONS: -Xmx4G</p>
+          <p class="ok"><span class="t">08:12:05</span>诊断完成 · 命中 3 个根因 · 健康分 43</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="panel">
+      <div class="panel-head">
+        <h2>管理员登录</h2>
+        <p>前台已对外开放，这里只用于管理配置</p>
+      </div>
+
+      <form id="loginForm" novalidate>
+        <label class="lab" for="pw">管理密码</label>
+        <div class="field">
+          <input id="pw" type="password" autocomplete="current-password" spellcheck="false" placeholder="请输入管理密码" />
+          <button type="button" class="eye" id="eye" aria-label="显示密码" title="显示密码">
+            <svg class="eye-on" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/></svg>
+            <svg class="eye-off hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 3l18 18"/><path d="M10.6 6.2A9.9 9.9 0 0 1 12 6c6.4 0 10 6 10 6a17 17 0 0 1-3 3.7"/><path d="M6.3 7.8A16.9 16.9 0 0 0 2 12s3.6 6 10 6c1.2 0 2.3-.2 3.3-.6"/></svg>
+          </button>
+        </div>
+
+        <div class="row">
+          <label class="check">
+            <input type="checkbox" id="remember" />
+            <span class="box" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><path d="M5 12.5l4.5 4.5L19 7"/></svg>
+            </span>
+            保持登录 30 天
+          </label>
+        </div>
+
+        <div class="err" id="err" role="alert" aria-live="polite"></div>
+
+        <button class="submit" id="submit" type="submit">
+          <span class="txt">登录后台</span>
+          <span class="spin" aria-hidden="true"></span>
+          <svg class="go" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M5 12h13M12 5l7 7-7 7"/></svg>
+        </button>
+      </form>
+
+      <p class="foot">仅限管理员 · 连续 5 次错误将锁定 5 分钟 · <a href="/">返回前台</a></p>
+    </section>
+  </main>
+</div>
+<script src="/static/login.js?v=20261210a"></script>
+</body>
+</html>

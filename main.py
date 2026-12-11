@@ -1,0 +1,909 @@
+"""MC Copilot — Minecraft 服务器 AI 助手后端。"""
+from __future__ import annotations
+
+import hashlib
+import hmac
+import json
+import ipaddress
+import os
+import secrets
+import socket
+import time
+from contextlib import asynccontextmanager
+from typing import Any
+from urllib.parse import quote
+
+from fastapi import FastAPI, File, Form, Header, HTTPException, Request, UploadFile
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
+from fastapi.staticfiles import StaticFiles
+
+import ai
+import analysis_store
+import audit
+import configcheck
+import diagnostics
+import feedback
+import guard as content_guard
+import knowledge
+import mcping
+import siteinfo
+import spark as spark_report
+import stats
+
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+STATIC_DIR = os.path.join(BASE_DIR, "static")
+SAMPLES_DIR = os.path.join(BASE_DIR, "samples")
+
+APP_PASSWORD = os.environ.get("APP_PASSWORD", "")
+ALLOW_PRIVATE_PING = os.environ.get("ALLOW_PRIVATE_PING", "0") == "1"
+RATE_LIMIT_PER_MIN = int(os.environ.get("RATE_LIMIT_PER_MIN", "60"))
+
+@asynccontextmanager
+async def _lifespan(_app: FastAPI):
+    # 启动时清一次过期的诊断记忆与审计日志，避免长期无人访问时残留旧文件
+    analysis_store.cleanup(force=True)
+    feedback.cleanup(force=True)
+    audit.cleanup(force=True)
+    stats.cleanup(force=True)
+    yield
+
+
+app = FastAPI(
+    title="MC Copilot",
+    version="1.0.0",
+    docs_url="/api/docs",
+    redoc_url=None,
+    lifespan=_lifespan,
+)
+
+RATE_LIMIT_PER_MIN = int(os.environ.get("RATE_LIMIT_PER_MIN", "60"))
+
+SESSION_COOKIE = "mc_session"
+_SESSION_SECRET: bytes | None = None
+_LOGIN_WINDOW = 300
+_LOGIN_MAX_FAILS = 5
+_login_fails: dict[str, list[float]] = {}
+_rate_buckets: dict[str, list[float]] = {}
+
+ADMIN_FILE = os.path.join(BASE_DIR, "data", "admin.json")
+
+# 后台开关：默认开启（需密码登录），但前台不留任何入口，只能手动输入地址。
+# 如需彻底关闭后台对外暴露，在 /etc/mc-copilot.env 里设 ADMIN_ENABLED=0 后重启服务。
+ADMIN_ENABLED = os.environ.get("ADMIN_ENABLED", "1").strip().lower() in ("1", "true", "yes", "on")
+
+# 只有这些前缀属于后台；其余接口（诊断 / 聊天 / ping / spark / 知识库）对所有人开放
+ADMIN_PREFIXES = ("/admin", "/api/admin", "/api/settings")
+
+# 后台关闭时需要彻底隐藏的路径（含登录页与静态资源，避免残留页面可访问）
+ADMIN_HIDDEN_PATHS = (
+    "/admin", "/login",
+    "/api/login", "/api/logout", "/api/admin", "/api/settings",
+    "/static/admin",
+)
+CHAT_RATE_PER_MIN = int(os.environ.get("CHAT_RATE_PER_MIN", "15"))
+# 反馈是人工阅读的，单独压低频率：正常用户不会一分钟发五条
+FEEDBACK_RATE_PER_MIN = int(os.environ.get("FEEDBACK_RATE_PER_MIN", "5"))
+# 反复触发危险内容 / 提示注入的 IP 会被临时静默，避免有人拿本站试越狱
+GUARD_STRIKE_MAX = int(os.environ.get("GUARD_STRIKE_MAX", "6"))
+GUARD_STRIKE_WINDOW = int(os.environ.get("GUARD_STRIKE_WINDOW", "600"))
+_guard_strikes: dict[str, list[float]] = {}
+
+
+def _session_secret() -> bytes:
+    """会话签名密钥，首次启动生成并落盘，重启后仍有效。"""
+    global _SESSION_SECRET
+    if _SESSION_SECRET:
+        return _SESSION_SECRET
+    path = os.path.join(BASE_DIR, "data", ".session_secret")
+    try:
+        with open(path, "rb") as fh:
+            data = fh.read().strip()
+        if len(data) >= 32:
+            _SESSION_SECRET = data
+            return data
+    except OSError:
+        pass
+    data = secrets.token_bytes(32)
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "wb") as fh:
+            fh.write(data)
+        os.chmod(path, 0o600)
+    except OSError:
+        pass
+    _SESSION_SECRET = data
+    return data
+
+
+def _make_session(ttl: int) -> str:
+    expires = str(int(time.time()) + ttl)
+    sig = hmac.new(_session_secret(), expires.encode(), hashlib.sha256).hexdigest()[:40]
+    return f"{expires}.{sig}"
+
+
+def _valid_session(token: str) -> bool:
+    if not token or "." not in token:
+        return False
+    payload, sig = token.rsplit(".", 1)
+    try:
+        if int(payload) < time.time():
+            return False
+    except ValueError:
+        return False
+    expect = hmac.new(_session_secret(), payload.encode(), hashlib.sha256).hexdigest()[:40]
+    return secrets.compare_digest(sig, expect)
+
+
+def _client_ip(request: Request) -> str:
+    fwd = request.headers.get("x-forwarded-for", "")
+    if fwd:
+        return fwd.split(",")[0].strip()
+    return request.client.host if request.client else "unknown"
+
+
+def _hash_password(password: str, salt: bytes) -> str:
+    return hmac.new(salt, password.encode("utf-8"), hashlib.sha256).hexdigest()
+
+
+def _admin_credentials() -> dict[str, str] | None:
+    """管理员在后台改过密码后，以 data/admin.json 为准（加盐 HMAC-SHA256）。"""
+    try:
+        with open(ADMIN_FILE, "r", encoding="utf-8") as fh:
+            data = json.load(fh)
+        if data.get("hash") and data.get("salt"):
+            return {"hash": str(data["hash"]), "salt": str(data["salt"])}
+    except (OSError, ValueError):
+        pass
+    return None
+
+
+def _verify_admin(password: str) -> bool:
+    cred = _admin_credentials()
+    if cred:
+        try:
+            expect = _hash_password(password, bytes.fromhex(cred["salt"]))
+        except ValueError:
+            return False
+        return secrets.compare_digest(expect, cred["hash"])
+    if not APP_PASSWORD:
+        return False
+    return secrets.compare_digest(password.encode("utf-8"), APP_PASSWORD.encode("utf-8"))
+
+
+def _set_admin_password(password: str) -> None:
+    os.makedirs(os.path.dirname(ADMIN_FILE), exist_ok=True)
+    salt = secrets.token_bytes(16)
+    payload = {
+        "salt": salt.hex(),
+        "hash": _hash_password(password, salt),
+        "updated": int(time.time()),
+    }
+    tmp = ADMIN_FILE + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        json.dump(payload, fh)
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, ADMIN_FILE)
+
+
+def _admin_enabled() -> bool:
+    """后台是否启用。总开关关闭时无论是否配了密码都视为未启用。"""
+    return ADMIN_ENABLED and bool(_admin_credentials() or APP_PASSWORD)
+
+
+@app.middleware("http")
+async def guard(request: Request, call_next):
+    """后台关闭 + 登录校验 + POST 接口限流 + 安全响应头。
+
+    前台（诊断 / 聊天 / ping / spark / 知识库 / 命令速查）对所有人开放。
+    后台默认关闭：/admin、/login、/api/settings、/api/admin 等一律 404，
+    外界无法探测到后台存在。
+    """
+    path = request.url.path
+
+    if not ADMIN_ENABLED and path.startswith(ADMIN_HIDDEN_PATHS):
+        return JSONResponse({"detail": "Not Found"}, status_code=404)
+
+    needs_admin = path.startswith(ADMIN_PREFIXES) and path != "/admin/login"
+    if needs_admin and _admin_enabled() and not _valid_session(request.cookies.get(SESSION_COOKIE, "")):
+        if request.method == "GET" and not path.startswith("/api/"):
+            target = path + (("?" + request.url.query) if request.url.query else "")
+            return RedirectResponse(f"/login?next={quote(target)}", status_code=303)
+        return JSONResponse({"detail": "需要管理员登录"}, status_code=401)
+
+    if request.method == "POST" and path.startswith("/api/"):
+        ip = _client_ip(request)
+        # 每个接口单独计数。之前共用同一个桶，聊天、诊断这些 POST 会挤占
+        # 反馈的 5 次/分钟配额，反馈就容易被误伤成 429。
+        if path == "/api/chat":
+            limit = CHAT_RATE_PER_MIN
+            bucket_key = ip + "|chat"
+        elif path == "/api/feedback":
+            limit = FEEDBACK_RATE_PER_MIN
+            bucket_key = ip + "|feedback"
+        else:
+            limit = RATE_LIMIT_PER_MIN
+            bucket_key = ip + "|api"
+        now = time.time()
+        bucket = _rate_buckets.setdefault(bucket_key, [])
+        bucket[:] = [t for t in bucket if now - t < 60]
+        if len(bucket) >= limit:
+            return JSONResponse({"detail": "请求过于频繁，请稍后再试"}, status_code=429)
+        bucket.append(now)
+        if len(_rate_buckets) > 2000:
+            for key in [k for k, v in _rate_buckets.items() if not v][:500]:
+                _rate_buckets.pop(key, None)
+
+    resp = await call_next(request)
+    resp.headers.setdefault("X-Content-Type-Options", "nosniff")
+    resp.headers.setdefault("X-Frame-Options", "DENY")
+    resp.headers.setdefault("Referrer-Policy", "same-origin")
+    resp.headers.setdefault(
+        "Content-Security-Policy",
+        "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; "
+        "script-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'",
+    )
+    return resp
+
+
+def _is_private_host(host: str) -> bool:
+    try:
+        infos = socket.getaddrinfo(host, None)
+    except OSError:
+        return False
+    for info in infos:
+        try:
+            ip = ipaddress.ip_address(info[4][0])
+        except ValueError:
+            continue
+        if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast:
+            return True
+    return False
+
+SAMPLES = [
+    {
+        "id": "paper-lag",
+        "file": "paper-lag.log",
+        "name": "Paper 1.20.4 · 卡顿 + 插件报错",
+        "desc": "TPS 掉到 11、掉落物 8000+、Essentials 版本不兼容、区块文件缺失",
+        "tag": "性能 / 插件",
+    },
+    {
+        "id": "fabric-conflict",
+        "file": "fabric-conflict.log",
+        "name": "Fabric 1.19.2 · 模组冲突崩溃",
+        "desc": "OptiFine 与 Sodium 冲突、缺 Flywheel 前置、Mixin 注入失败、模组重复",
+        "tag": "模组 / 崩溃",
+    },
+    {
+        "id": "oom-watchdog",
+        "file": "oom-watchdog.log",
+        "name": "Paper 1.16.5 · 内存耗尽 + 磁盘写满",
+        "desc": "堆内存耗尽、Metaspace 溢出、看门狗强杀、磁盘无空间",
+        "tag": "内存 / 系统",
+    },
+]
+
+COMMANDS: list[dict[str, Any]] = [
+    {"cmd": "/spark tps", "desc": "查看 1/5/15 分钟平均 TPS 与 CPU 占用", "perm": "管理员", "cat": "性能"},
+    {"cmd": "/spark profiler start --timeout 60", "desc": "采样 60 秒并生成火焰图报告链接", "perm": "管理员", "cat": "性能"},
+    {"cmd": "/spark entity", "desc": "统计各维度实体类型与数量", "perm": "管理员", "cat": "性能"},
+    {"cmd": "/spark heapdump", "desc": "导出堆快照用于内存泄漏分析", "perm": "管理员", "cat": "性能"},
+    {"cmd": "/kill @e[type=item]", "desc": "清理全服掉落物", "perm": "OP", "cat": "性能"},
+    {"cmd": "/kill @e[type=experience_orb]", "desc": "清理经验球", "perm": "OP", "cat": "性能"},
+    {"cmd": "/gamerule randomTickSpeed 3", "desc": "降低随机刻（默认 3，部分整合包改高了）", "perm": "OP", "cat": "性能"},
+    {"cmd": "/save-all", "desc": "立即保存所有世界", "perm": "控制台", "cat": "运维"},
+    {"cmd": "/save-off / save-on", "desc": "冻结/恢复自动保存，备份前使用", "perm": "控制台", "cat": "运维"},
+    {"cmd": "/stop", "desc": "安全关服（会先保存世界）", "perm": "控制台", "cat": "运维"},
+    {"cmd": "/whitelist add <玩家>", "desc": "添加白名单", "perm": "OP 3", "cat": "管理"},
+    {"cmd": "/whitelist reload", "desc": "重载 whitelist.json", "perm": "OP 3", "cat": "管理"},
+    {"cmd": "/whitelist on|off", "desc": "开关白名单", "perm": "OP 3", "cat": "管理"},
+    {"cmd": "/op <玩家>", "desc": "授予 OP（等级 4）", "perm": "OP 3", "cat": "管理"},
+    {"cmd": "/deop <玩家>", "desc": "撤销 OP", "perm": "OP 3", "cat": "管理"},
+    {"cmd": "/ban <玩家> [原因]", "desc": "封禁玩家", "perm": "OP 3", "cat": "管理"},
+    {"cmd": "/ban-ip <IP>", "desc": "封禁 IP", "perm": "OP 3", "cat": "管理"},
+    {"cmd": "/pardon <玩家>", "desc": "解封", "perm": "OP 3", "cat": "管理"},
+    {"cmd": "/kick <玩家> [原因]", "desc": "踢出玩家", "perm": "OP 3", "cat": "管理"},
+    {"cmd": "/list", "desc": "列出在线玩家", "perm": "所有人", "cat": "管理"},
+    {"cmd": "/tps", "desc": "Paper 内置 TPS 查询", "perm": "OP", "cat": "性能"},
+    {"cmd": "/mspt", "desc": "查看每 tick 耗时明细", "perm": "OP", "cat": "性能"},
+    {"cmd": "/timings report", "desc": "生成 timings 报告（Paper 已弃用，建议 spark）", "perm": "OP", "cat": "性能"},
+    {"cmd": "/chunky radius 2000", "desc": "设置预生成半径", "perm": "管理员", "cat": "性能"},
+    {"cmd": "/chunky start", "desc": "开始预生成区块", "perm": "管理员", "cat": "性能"},
+    {"cmd": "/worldborder set 4000", "desc": "设置世界边界，避免跑出预生成范围", "perm": "OP", "cat": "世界"},
+    {"cmd": "/time set day", "desc": "设置时间", "perm": "OP 2", "cat": "世界"},
+    {"cmd": "/weather clear", "desc": "设置天气", "perm": "OP 2", "cat": "世界"},
+    {"cmd": "/difficulty hard", "desc": "设置难度", "perm": "OP 2", "cat": "世界"},
+    {"cmd": "/gamemode creative <玩家>", "desc": "切换游戏模式", "perm": "OP 2", "cat": "玩家"},
+    {"cmd": "/tp <玩家> <x> <y> <z>", "desc": "传送", "perm": "OP 2", "cat": "玩家"},
+    {"cmd": "/give <玩家> <物品> <数量>", "desc": "给予物品", "perm": "OP 2", "cat": "玩家"},
+    {"cmd": "/effect give <玩家> <效果> <秒> <等级>", "desc": "施加状态效果", "perm": "OP 2", "cat": "玩家"},
+    {"cmd": "/lp editor", "desc": "LuckPerms 生成网页权限编辑器链接", "perm": "管理员", "cat": "权限"},
+    {"cmd": "/lp group <组> parent add <父组>", "desc": "设置组继承", "perm": "管理员", "cat": "权限"},
+    {"cmd": "/lp user <玩家> parent add <组>", "desc": "把玩家加入权限组", "perm": "管理员", "cat": "权限"},
+    {"cmd": "/co i", "desc": "CoreProtect 查询方块记录（查看谁破坏了方块）", "perm": "管理员", "cat": "保护"},
+    {"cmd": "/co rollback u:<玩家> t:1h", "desc": "回滚某玩家 1 小时内的改动", "perm": "管理员", "cat": "保护"},
+    {"cmd": "/rg define <区域>", "desc": "WorldGuard 定义保护区域", "perm": "管理员", "cat": "保护"},
+    {"cmd": "/datapack list", "desc": "列出已加载数据包", "perm": "OP 2", "cat": "世界"},
+    {"cmd": "/reload", "desc": "重载数据包与部分配置（插件不建议 reload）", "perm": "OP 3", "cat": "运维"},
+    {"cmd": "/plugins", "desc": "列出插件及状态", "perm": "OP", "cat": "插件"},
+    {"cmd": "/version <插件>", "desc": "查看插件版本", "perm": "OP", "cat": "插件"},
+]
+
+
+@app.get("/api/health")
+def health() -> dict[str, Any]:
+    return {"ok": True, "service": "mc-copilot", "version": app.version}
+
+
+@app.get("/api/samples")
+def list_samples() -> dict[str, Any]:
+    return {"samples": SAMPLES}
+
+
+@app.get("/api/samples/{sample_id}")
+def get_sample(sample_id: str) -> dict[str, Any]:
+    for s in SAMPLES:
+        if s["id"] == sample_id:
+            path = os.path.join(SAMPLES_DIR, s["file"])
+            if not os.path.exists(path):
+                raise HTTPException(404, "示例文件不存在")
+            with open(path, "r", encoding="utf-8") as f:
+                return {"id": s["id"], "name": s["name"], "text": f.read()}
+    raise HTTPException(404, "未找到该示例")
+
+
+@app.post("/api/analyze")
+async def analyze_logs(
+    request: Request,
+    files: list[UploadFile] | None = File(default=None),
+    text: str | None = Form(default=None),
+    sample: str | None = Form(default=None),
+    x_client_id: str | None = Header(default=None),
+) -> JSONResponse:
+    chunks: list[str] = []
+    names: list[str] = []
+    file_meta: list[dict[str, Any]] = []
+
+    if files:
+        total = 0
+        for f in files:
+            if not f.filename:
+                continue
+            raw = await f.read()
+            total += len(raw)
+            if total > 12 * 1024 * 1024:
+                raise HTTPException(413, "日志总大小超过 12MB，请只上传出问题的时间段")
+            if raw[:2] == b"\x1f\x8b" or f.filename.lower().endswith(".gz"):
+                import gzip
+
+                try:
+                    raw = gzip.decompress(raw)
+                except Exception:  # noqa: BLE001
+                    raise HTTPException(400, f"{f.filename} 不是有效的 gzip 文件")
+            content = raw.decode("utf-8", errors="replace")
+            names.append(f.filename)
+            chunks.append(f"===== FILE: {f.filename} =====\n{content}")
+            file_meta.append({"name": f.filename, "size": len(raw), "lines": content.count("\n") + 1})
+
+    if text and text.strip():
+        names.append("pasted.log")
+        chunks.append(text)
+        file_meta.append({"name": "pasted.log", "size": len(text.encode()), "lines": text.count("\n") + 1})
+
+    if sample:
+        for s in SAMPLES:
+            if s["id"] == sample:
+                path = os.path.join(SAMPLES_DIR, s["file"])
+                with open(path, "r", encoding="utf-8") as f:
+                    content = f.read()
+                names.append(s["file"])
+                chunks.append(content)
+                file_meta.append({"name": s["file"], "size": len(content), "lines": content.count("\n") + 1})
+
+    if not chunks:
+        raise HTTPException(400, "请上传日志文件、粘贴日志内容，或选择一个示例")
+
+    combined = "\n".join(chunks)
+    result = diagnostics.analyze(combined, filename=", ".join(names))
+    result["files"] = file_meta
+    result["remembered"] = analysis_store.save(x_client_id or "", result) if x_client_id else False
+    stats.log(
+        "diag",
+        x_client_id or "",
+        request.headers.get("user-agent", ""),
+        {"s": result.get("level"), "n": (result.get("stats") or {}).get("errors", 0)},
+    )
+    return JSONResponse(result)
+
+
+@app.get("/api/analysis/last")
+def last_analysis(x_client_id: str | None = Header(default=None)) -> dict[str, Any]:
+    """取回本浏览器上一次的诊断结果，刷新页面后仍可继续追问。"""
+    data = analysis_store.load(x_client_id or "")
+    days = analysis_store.MAX_AGE_DAYS
+    if not data:
+        return {"has": False, "retention_days": days}
+    saved = float(data.get("saved_at") or 0)
+    return {
+        "has": True,
+        "saved_at": data.get("saved_at"),
+        "expires_at": saved + analysis_store.MAX_AGE if saved else None,
+        "retention_days": days,
+        "analysis": data.get("analysis"),
+    }
+
+
+@app.delete("/api/analysis/last")
+def drop_last_analysis(x_client_id: str | None = Header(default=None)) -> dict[str, Any]:
+    return {"ok": analysis_store.clear(x_client_id or "")}
+
+
+@app.post("/api/feedback")
+async def submit_feedback(request: Request) -> JSONResponse:
+    """访客意见反馈。前台公开，按 IP 单独限流。"""
+    try:
+        body_len = int(request.headers.get("content-length") or 0)
+    except ValueError:
+        body_len = 0
+    if body_len > 16 * 1024:
+        raise HTTPException(413, "内容太长，请缩短后再提交")
+
+    try:
+        payload = await request.json()
+    except Exception:  # noqa: BLE001
+        raise HTTPException(400, "请求格式不正确")
+    if not isinstance(payload, dict):
+        raise HTTPException(400, "请求格式不正确")
+
+    # 隐藏字段被填说明是脚本，直接当成功丢给客户端，不写入也不提示
+    if str(payload.get("website") or "").strip():
+        return JSONResponse({"ok": True, "id": "ok"})
+
+    try:
+        item, created = feedback.add(payload, _client_ip(request))
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+    except OSError:
+        raise HTTPException(503, "反馈暂时没能保存，请稍后再试")
+
+    if created:
+        stats.log(
+            "fb",
+            request.headers.get("x-client-id", ""),
+            request.headers.get("user-agent", ""),
+            {"k": item.get("type")},
+        )
+
+    return JSONResponse(
+        {
+            "ok": True,
+            "id": item.get("id"),
+            "duplicate": not created,
+            "retention_days": feedback.MAX_AGE_DAYS,
+        }
+    )
+
+
+@app.get("/api/admin/feedback")
+def admin_feedback_list(status: str = "all", limit: int = 200) -> dict[str, Any]:
+    return {
+        "items": feedback.list_items(status, limit),
+        "stats": feedback.stats(),
+        "types": feedback.TYPES,
+        "retention_days": feedback.MAX_AGE_DAYS,
+    }
+
+
+@app.post("/api/admin/feedback/{fid}")
+async def admin_feedback_update(fid: str, payload: dict[str, Any]) -> dict[str, Any]:
+    try:
+        item = feedback.set_status(fid, str(payload.get("status") or ""))
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+    if not item:
+        raise HTTPException(404, "反馈不存在或已被删除")
+    return {"ok": True, "item": item, "stats": feedback.stats()}
+
+
+@app.delete("/api/admin/feedback/{fid}")
+def admin_feedback_delete(fid: str) -> dict[str, Any]:
+    if not feedback.delete(fid):
+        raise HTTPException(404, "反馈不存在或已被删除")
+    return {"ok": True, "stats": feedback.stats()}
+
+
+@app.delete("/api/admin/feedback")
+def admin_feedback_clear_done() -> dict[str, Any]:
+    """一键清掉已处理的反馈，避免列表越积越长。"""
+    removed = 0
+    for item in feedback.list_items("done", 500):
+        if feedback.delete(str(item.get("id") or "")):
+            removed += 1
+    return {"ok": True, "removed": removed, "stats": feedback.stats()}
+
+
+@app.get("/api/admin/audit")
+def admin_audit(kind: str = "all", limit: int = 100) -> dict[str, Any]:
+    """安全审计：被拦截的对话记录与统计。不记录正常问答。"""
+    return {
+        "items": audit.list_recent(limit, kind),
+        "stats": audit.stats(audit.LIST_DAYS),
+        "kinds": audit.KINDS,
+        "rules": content_guard.describe(),
+        "retention_days": audit.MAX_AGE_DAYS,
+    }
+
+
+@app.delete("/api/admin/audit")
+def admin_audit_clear() -> dict[str, Any]:
+    removed = audit.clear()
+    return {"ok": True, "removed": removed, "stats": audit.stats(audit.LIST_DAYS)}
+
+
+@app.post("/api/stat/pv")
+async def stat_pageview(request: Request, payload: dict[str, Any] | None = None) -> dict[str, Any]:
+    """前台页面访问上报。只记次数、终端与来源类型，不记 IP。"""
+    body = payload or {}
+    try:
+        width = int(body.get("w") or 0)
+    except (TypeError, ValueError):
+        width = 0
+    counted = stats.pageview(
+        request.headers.get("x-client-id", ""),
+        request.headers.get("user-agent", ""),
+        view=str(body.get("v") or "")[:12],
+        width=max(0, min(width, 9999)),
+        ref=str(body.get("r") or "")[:8],
+    )
+    return {"ok": True, "counted": counted}
+
+
+@app.get("/api/admin/stats")
+def admin_stats(days: int = 14) -> dict[str, Any]:
+    """访问与使用概览：数字全部现算，没有另存计数字段。"""
+    return stats.summary(days)
+
+
+@app.delete("/api/admin/stats")
+def admin_stats_clear() -> dict[str, Any]:
+    return {"ok": True, "removed": stats.clear()}
+
+
+@app.post("/api/ping")
+async def server_ping(request: Request, host: str = Form(...), port: int = Form(25565)) -> JSONResponse:
+    host = host.strip()
+    if not host or len(host) > 255:
+        raise HTTPException(400, "地址不合法")
+    if not (0 < port < 65536):
+        raise HTTPException(400, "端口范围应为 1-65535")
+    if not ALLOW_PRIVATE_PING and _is_private_host(host):
+        raise HTTPException(
+            400,
+            "出于安全考虑，默认禁止探测内网/本机地址（防止被用作内网扫描）。"
+            "如确需探测本机服务，请设置环境变量 ALLOW_PRIVATE_PING=1 后重启。",
+        )
+    res = mcping.ping(host, port)
+    stats.log(
+        "ping",
+        request.headers.get("x-client-id", ""),
+        request.headers.get("user-agent", ""),
+        {"o": 1 if res.get("online") else 0},
+    )
+    return JSONResponse(res)
+
+
+@app.post("/api/chat")
+async def chat(payload: dict[str, Any], request: Request) -> JSONResponse:
+    message = (payload.get("message") or "").strip()
+    if not message:
+        raise HTTPException(400, "消息不能为空")
+    history = payload.get("history") or []
+    context = payload.get("context")
+
+    # 反复触发安全策略的来源，临时不给回答，减轻模型与审计压力
+    ip = _client_ip(request)
+    now = time.time()
+    strikes = [t for t in _guard_strikes.get(ip, []) if now - t < GUARD_STRIKE_WINDOW]
+    if strikes:
+        _guard_strikes[ip] = strikes
+    else:
+        _guard_strikes.pop(ip, None)
+    if len(strikes) >= GUARD_STRIKE_MAX:
+        raise HTTPException(
+            429,
+            "多次提交被安全策略拦截的内容，暂时限制使用，请 10 分钟后再试。",
+        )
+
+    result = ai.chat(
+        message[:4000], history, context,
+        meta={
+            "ip": ip,
+            "ua": request.headers.get("user-agent", ""),
+            "page": str(payload.get("page") or ""),
+        },
+    )
+
+    kind = (result.get("guard") or {}).get("kind")
+    if kind in ("danger", "inject", "care"):
+        strikes.append(now)
+        _guard_strikes[ip] = strikes
+        if len(_guard_strikes) > 2000:
+            for key in [k for k, v in _guard_strikes.items() if not v][:500]:
+                _guard_strikes.pop(key, None)
+
+    # 统计只留分类和 24 字摘要；被拦下的内容不进统计（审计日志里已有）
+    stats.log(
+        "chat",
+        request.headers.get("x-client-id", ""),
+        request.headers.get("user-agent", ""),
+        {
+            "k": kind or "",
+            "q": "" if kind else stats.topic_of(message),
+            "x": "" if kind else message,
+        },
+    )
+
+    return JSONResponse(result)
+
+
+@app.get("/api/kb")
+def kb_search(request: Request, q: str = "", limit: int = 5) -> dict[str, Any]:
+    if not q.strip():
+        return {"articles": knowledge.all_articles(), "query": q}
+    hits = knowledge.search(q, limit=max(1, min(limit, 20)))
+    stats.log("kb", request.headers.get("x-client-id", ""), request.headers.get("user-agent", ""), {"n": len(hits)})
+    return {
+        "query": q,
+        "articles": [
+            {"id": a["id"], "title": a["title"], "category": a["category"], "score": round(s, 2)}
+            for s, a in hits
+        ],
+    }
+
+
+@app.get("/api/status")
+def status() -> dict[str, Any]:
+    """公开状态：前台据此显示当前使用的是大模型还是本地知识库。"""
+    s = ai.public_settings()
+    return {
+        "service": "mc-copilot",
+        "version": app.version,
+        "ai_configured": s["configured"],
+        "model": s["model"] if s["configured"] else "",
+        "admin_enabled": _admin_enabled(),
+    }
+
+
+@app.get("/api/site")
+def get_site() -> dict[str, Any]:
+    """页脚信息：版权、ICP 备案、公安备案，公开可读。"""
+    return siteinfo.public_site()
+
+
+@app.post("/api/admin/site")
+async def update_site(payload: dict[str, Any]) -> dict[str, Any]:
+    siteinfo.save_site(payload)
+    return {"ok": True, **siteinfo.public_site()}
+
+
+@app.post("/api/admin/site/asset")
+async def upload_site_asset(kind: str = Form(...), file: UploadFile = File(...)) -> dict[str, Any]:
+    """上传站点 Logo 或浏览器图标。旧图会被自动替换。"""
+    data = await file.read(siteinfo.ASSET_MAX_BYTES + 1)
+    try:
+        url = siteinfo.save_asset(kind, file.filename or "", data)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    siteinfo.save_site({kind: url})
+    return {"ok": True, "kind": kind, "url": url, **siteinfo.public_site()}
+
+
+@app.get("/site-assets/{name}")
+def site_asset(name: str) -> Response:
+    """后台自定义的 Logo / 图标。文件名带随机串，可以长缓存。"""
+    url = f"/site-assets/{name}"
+    path = siteinfo.asset_file(url)
+    if not path or not os.path.isfile(path):
+        raise HTTPException(404, "Not Found")
+    return FileResponse(
+        path,
+        media_type=siteinfo.asset_media_type(url),
+        headers={
+            "Cache-Control": "public, max-age=31536000, immutable",
+            "Content-Security-Policy": "default-src 'none'; sandbox",
+        },
+    )
+
+
+@app.get("/favicon.ico")
+def favicon() -> Response:
+    """浏览器标签页图标：后台传过就用上传的，否则用内置方块图标。"""
+    url = siteinfo.load_site().get("favicon") or ""
+    path = siteinfo.asset_file(url)
+    if path and os.path.isfile(path):
+        return FileResponse(path, media_type=siteinfo.asset_media_type(url), headers={"Cache-Control": "no-cache"})
+    return Response(content=siteinfo.DEFAULT_FAVICON_SVG, media_type="image/svg+xml", headers={"Cache-Control": "no-cache"})
+
+
+@app.get("/api/settings")
+def get_settings() -> dict[str, Any]:
+    return ai.public_settings()
+
+
+@app.post("/api/settings")
+async def update_settings(payload: dict[str, Any]) -> dict[str, Any]:
+    if "base_url" in payload and payload["base_url"] and not str(payload["base_url"]).startswith(("http://", "https://")):
+        raise HTTPException(400, "Base URL 需以 http:// 或 https:// 开头")
+    ai.save_settings(payload)
+    return {"ok": True, **ai.public_settings()}
+
+
+@app.post("/api/settings/test")
+def test_settings() -> dict[str, Any]:
+    return ai.test_connection()
+
+
+@app.get("/api/commands")
+def get_commands() -> dict[str, Any]:
+    return {"commands": COMMANDS}
+
+
+MAX_CONFIG_FILES = 6
+MAX_CONFIG_BYTES = 1024 * 1024
+
+
+@app.post("/api/config/check")
+async def config_check(
+    request: Request,
+    files: list[UploadFile] = File(default=[]),
+    paste: str = Form(""),
+    paste_name: str = Form("server.properties"),
+) -> dict[str, Any]:
+    """配置文件体检：只做文本解析，不落盘、不联网。"""
+    payload: dict[str, str] = {}
+    for idx, item in enumerate(files[:MAX_CONFIG_FILES]):
+        raw = await item.read()
+        if len(raw) > MAX_CONFIG_BYTES:
+            raise HTTPException(413, f"{item.filename or '文件'} 超过 1MB，请只上传配置文件本身")
+        try:
+            text = raw.decode("utf-8")
+        except UnicodeDecodeError:
+            text = raw.decode("utf-8", "ignore")
+        payload[item.filename or f"config-{idx}"] = text
+    if paste.strip():
+        payload[(paste_name or "").strip() or "server.properties"] = paste
+    if not payload:
+        raise HTTPException(400, "请先上传配置文件或粘贴内容")
+    res = configcheck.check(payload)
+    stats.log(
+        "cfg",
+        request.headers.get("x-client-id", ""),
+        request.headers.get("user-agent", ""),
+        {"n": res.get("total", 0)},
+    )
+    return res
+
+
+@app.post("/api/spark")
+async def spark_analyze(request: Request, payload: dict[str, Any]) -> dict[str, Any]:
+    raw = str(payload.get("url") or "").strip()
+    report_id = spark_report.extract_id(raw)
+    if not report_id:
+        raise HTTPException(400, "请粘贴 spark.lucko.me 的报告链接，或报告 ID")
+    try:
+        result = spark_report.analyze(spark_report.fetch(report_id, full=False))
+        result["partial"] = True
+        try:
+            full = spark_report.analyze(spark_report.fetch(report_id, full=True))
+            if full.get("has_tree"):
+                full["partial"] = False
+                result = full
+        except spark_report.SparkError:
+            pass
+    except spark_report.SparkError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    result["id"] = report_id
+    result["url"] = f"https://spark.lucko.me/{report_id}"
+    stats.log("spark", request.headers.get("x-client-id", ""), request.headers.get("user-agent", ""), {"o": 1})
+    return result
+
+
+@app.get("/api/spark/sample")
+def spark_sample() -> dict[str, Any]:
+    path = os.path.join(SAMPLES_DIR, "spark-demo.json")
+    with open(path, "r", encoding="utf-8") as fh:
+        data = json.load(fh)
+    result = spark_report.analyze(data)
+    result["id"] = "demo"
+    result["url"] = ""
+    result["partial"] = False
+    result["demo"] = True
+    return result
+
+
+@app.post("/api/admin/password")
+async def change_admin_password(payload: dict[str, Any]) -> Response:
+    old = str(payload.get("old") or "")
+    new = str(payload.get("new") or "")
+    if len(new) < 8:
+        raise HTTPException(400, "新密码至少 8 位")
+    if new == old:
+        raise HTTPException(400, "新密码不能与当前密码相同")
+    if not _verify_admin(old):
+        raise HTTPException(403, "当前密码不正确")
+    _set_admin_password(new)
+    return JSONResponse({"ok": True, "message": "密码已更新，下次登录请使用新密码"})
+
+
+@app.get("/login")
+def login_page(request: Request) -> Response:
+    if _valid_session(request.cookies.get(SESSION_COOKIE, "")):
+        return RedirectResponse("/admin", status_code=303)
+    return FileResponse(os.path.join(STATIC_DIR, "login.html"))
+
+
+@app.get("/admin/login")
+def admin_login_alias() -> Response:
+    return RedirectResponse("/login", status_code=307)
+
+
+@app.get("/admin")
+def admin_page() -> FileResponse:
+    return FileResponse(os.path.join(STATIC_DIR, "admin.html"))
+
+
+@app.post("/api/login")
+async def login(request: Request, payload: dict[str, Any]) -> Response:
+    if not _admin_enabled():
+        return JSONResponse({"ok": True, "redirect": "/admin"})
+
+    ip = _client_ip(request)
+    now = time.time()
+    fails = [t for t in _login_fails.get(ip, []) if now - t < _LOGIN_WINDOW]
+    _login_fails[ip] = fails
+    if len(fails) >= _LOGIN_MAX_FAILS:
+        wait = max(30, int(_LOGIN_WINDOW - (now - fails[0])))
+        raise HTTPException(429, f"密码错误次数过多，请 {wait} 秒后再试")
+
+    password = str(payload.get("password") or "")
+    if not _verify_admin(password):
+        fails.append(now)
+        left = _LOGIN_MAX_FAILS - len(fails)
+        detail = "管理密码不正确" if left > 0 else "密码错误次数过多，请 5 分钟后再试"
+        raise HTTPException(401, detail)
+
+    _login_fails.pop(ip, None)
+    remember = bool(payload.get("remember"))
+    ttl = 30 * 86400 if remember else 12 * 3600
+    resp = JSONResponse({"ok": True, "redirect": "/admin"})
+    resp.set_cookie(
+        SESSION_COOKIE,
+        _make_session(ttl),
+        max_age=ttl,
+        httponly=True,
+        samesite="lax",
+        secure=request.headers.get("x-forwarded-proto", request.url.scheme) == "https",
+        path="/",
+    )
+    return resp
+
+
+@app.post("/api/logout")
+def logout() -> Response:
+    resp = JSONResponse({"ok": True})
+    resp.delete_cookie(SESSION_COOKIE, path="/")
+    return resp
+
+
+@app.get("/")
+def index() -> FileResponse:
+    return FileResponse(os.path.join(STATIC_DIR, "index.html"))
+
+
+app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+
+
+if __name__ == "__main__":
+    import uvicorn
+
+    uvicorn.run(app, host="0.0.0.0", port=int(os.environ.get("PORT", "8000")))

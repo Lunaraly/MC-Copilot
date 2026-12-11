@@ -1,0 +1,72 @@
+# 放到 /etc/nginx/conf.d/mc-copilot.conf
+# 证书可用 certbot / acme.sh 申请，路径按实际修改；暂时没有证书时先只保留 80 段
+server {
+    listen 80;
+    listen [::]:80;
+    server_name mc.example.com;
+    server_tokens off;
+
+    # 保留 ACME 验证路径（HTTP-01 用），其余全部跳 HTTPS
+    location /.well-known/acme-challenge/ {
+        root /var/www/html;
+    }
+    location / {
+        return 301 https://$host$request_uri;
+    }
+}
+
+server {
+    listen 443 ssl http2;
+    listen [::]:443 ssl http2;
+    server_name mc.example.com;
+    server_tokens off;
+
+    ssl_certificate     /etc/ssl/mc-copilot/fullchain.pem;
+    ssl_certificate_key /etc/ssl/mc-copilot/privkey.pem;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    ssl_session_cache shared:SSL:10m;
+    ssl_session_timeout 1d;
+    ssl_session_tickets off;
+    add_header Strict-Transport-Security "max-age=31536000" always;
+
+    # 上传日志 / 配置文件用，比应用的 12MB 上限留出余量
+    client_max_body_size 24m;
+    client_body_timeout 60s;
+
+    # 强烈建议加一层访问保护，避免日志与玩家信息暴露
+    # htpasswd -c /etc/nginx/.htpasswd admin
+    # auth_basic "MC Copilot";
+    # auth_basic_user_file /etc/nginx/.htpasswd;
+
+    # 诊断结果与聊天涉及用户数据，禁止中间层缓存
+    location /api/ {
+        proxy_pass http://127.0.0.1:8000;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_read_timeout 120s;
+        add_header Cache-Control "no-store" always;
+    }
+
+    # 静态资源带 ?v= 版本号，可长缓存
+    location /static/ {
+        proxy_pass http://127.0.0.1:8000;
+        proxy_set_header Host $host;
+        expires 7d;
+        add_header Cache-Control "public, max-age=604800" always;
+    }
+
+    location / {
+        proxy_pass http://127.0.0.1:8000;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_read_timeout 120s;
+        # HTML 不缓存，换版本号后立刻生效
+        add_header Cache-Control "no-cache" always;
+    }
+}

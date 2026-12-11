@@ -1,0 +1,494 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="theme-color" content="#070c0a" />
+<meta name="color-scheme" content="dark" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content" />
+<meta name="robots" content="noindex, nofollow" />
+<link rel="icon" href="/favicon.ico" />
+<title>后台管理 · MC Copilot</title>
+<link rel="stylesheet" href="/static/styles.css?v=20261212e" />
+<link rel="stylesheet" href="/static/admin.css?v=20261212e" />
+</head>
+<body class="admin-body">
+
+<div class="adm-wrap">
+
+  <header class="adm-bar">
+    <div class="adm-brand">
+      <div class="adm-brand-mark">
+        <svg width="20" height="20" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+          <path d="M5 11.5 16 6l11 5.5L16 17z" fill="#4ade80"/>
+          <path d="M5 11.5V21l11 5.5v-9.5z" fill="#22a35c"/>
+          <path d="M27 11.5V21L16 26.5v-9.5z" fill="#15803d"/>
+        </svg>
+      </div>
+      <div class="adm-brand-txt">
+        <b>管理后台</b>
+        <span>MC Copilot</span>
+      </div>
+    </div>
+    <div class="adm-bar-acts">
+      <a class="btn ghost sm" href="/">返回前台</a>
+      <button class="btn ghost sm" id="btnLogout" type="button">退出登录</button>
+    </div>
+  </header>
+
+  <div class="adm-intro">
+    <h1>后台设置</h1>
+    <p>设置按模块收在下面七个按钮里，第一项是数据统计，其余点开哪一项就改哪一项，保存后前台刷新即生效。</p>
+    <div class="adm-chips">
+      <span class="adm-chip"><i>诊断引擎</i><b class="ok" id="stEngine">运行中</b></span>
+      <span class="adm-chip"><i>问答模式</i><b id="stModel">本地知识库</b></span>
+      <span class="adm-chip"><i>版本</i><b id="stVersion">—</b></span>
+    </div>
+  </div>
+
+  <div class="acc" id="acc">
+
+    <!-- ========== 数据统计 ========== -->
+    <section class="acc-item" data-key="stats" id="g-stats">
+      <button class="acc-head" type="button" id="h-stats" aria-expanded="false" aria-controls="p-stats">
+        <span class="acc-ico">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M3.5 20.2h17"/><path d="M6.5 20V12"/><path d="M12 20V5.5"/><path d="M17.5 20v-5"/></svg>
+        </span>
+        <span class="acc-txt">
+          <b>数据统计</b>
+          <em>访问量、功能使用、提问主题与拦截趋势</em>
+        </span>
+        <span class="acc-side">
+          <span class="acc-meta" id="metaStats">读取中…</span>
+          <svg class="acc-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+        </span>
+      </button>
+      <div class="acc-body" id="p-stats" role="region" aria-labelledby="h-stats">
+        <div class="acc-inner"><div class="acc-pad">
+          <div class="pane-lead st-lead">
+            <p class="pane-note">只记次数与分类：不存 IP，访客用浏览器随机串哈希去重，提问最多留 24 字做热门词，被拦下的不计入。</p>
+            <div class="st-tools">
+              <div class="fb-tabs st-tabs" role="tablist" aria-label="统计范围">
+                <button class="fb-tab st-tab" type="button" role="tab" data-st-days="7">7 天</button>
+                <button class="fb-tab st-tab active" type="button" role="tab" data-st-days="14">14 天</button>
+                <button class="fb-tab st-tab" type="button" role="tab" data-st-days="30">30 天</button>
+              </div>
+              <button class="btn ghost sm" type="button" id="stRefresh">刷新</button>
+            </div>
+          </div>
+
+          <div class="au-kpis st-kpis">
+            <div class="au-kpi"><span>今日访问</span><b id="stPv">0</b><em id="stPvSub">UV 0</em></div>
+            <div class="au-kpi"><span>今日提问</span><b id="stChat">0</b><em id="stChatSub">较昨日 —</em></div>
+            <div class="au-kpi"><span>今日诊断</span><b id="stDiag">0</b><em id="stDiagSub">较昨日 —</em></div>
+            <div class="au-kpi"><span>今日拦截</span><b id="stBlock" class="warn">0</b><em id="stBlockSub">拦截率 0%</em></div>
+          </div>
+
+          <div class="st-card">
+            <div class="st-card-head">
+              <b>访问与提问趋势</b>
+              <span id="stTrendNote"></span>
+            </div>
+            <div class="st-legend">
+              <span class="st-lg"><i class="st-sw bar"></i>访问量</span>
+              <span class="st-lg"><i class="st-sw chat"></i>提问（右轴）</span>
+              <span class="st-lg"><i class="st-sw diag"></i>诊断（右轴）</span>
+            </div>
+            <div class="st-trend" id="stTrend"></div>
+          </div>
+
+          <div class="st-grid">
+            <div class="st-card">
+              <div class="st-card-head"><b>功能使用</b><span>按实际调用次数</span></div>
+              <div class="st-bars" id="stFeatures"></div>
+            </div>
+            <div class="st-card">
+              <div class="st-card-head"><b>拦截类型</b><span id="stGuardNote"></span></div>
+              <div class="st-bars" id="stGuard"></div>
+            </div>
+          </div>
+
+          <div class="st-card">
+            <div class="st-card-head"><b>使用时段</b><span id="stHourNote"></span></div>
+            <div class="st-hours" id="stHours"></div>
+          </div>
+
+          <div class="st-grid">
+            <div class="st-card">
+              <div class="st-card-head"><b>访客终端</b><span id="stDevNote"></span></div>
+              <div id="stDevices"></div>
+            </div>
+            <div class="st-card">
+              <div class="st-card-head"><b>诊断结果</b><span id="stDiagNote"></span></div>
+              <div id="stDiagSplit"></div>
+            </div>
+          </div>
+
+          <div class="st-card">
+            <div class="st-card-head"><b>热门提问</b><span>按提问次数排序</span></div>
+            <div class="st-qlist" id="stQuestions"></div>
+          </div>
+
+          <div class="row-actions" id="stFoot">
+            <button class="btn ghost sm" type="button" id="stClear">清空统计数据</button>
+            <span class="hint" id="stRetention"></span>
+          </div>
+        </div></div>
+      </div>
+    </section>
+
+    <!-- ========== AI 接口配置 ========== -->
+    <section class="acc-item" data-key="ai" id="g-ai">
+      <button class="acc-head" type="button" id="h-ai" aria-expanded="false" aria-controls="p-ai">
+        <span class="acc-ico">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M13 2 4.5 13.5H11l-1 8.5 8.5-11.5H12z"/></svg>
+        </span>
+        <span class="acc-txt">
+          <b>AI 接口配置</b>
+          <em>接入大模型，或留空使用本地知识库</em>
+        </span>
+        <span class="acc-side">
+          <span class="acc-meta" id="aiBadge">未接入</span>
+          <svg class="acc-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+        </span>
+      </button>
+      <div class="acc-body" id="p-ai" role="region" aria-labelledby="h-ai">
+        <div class="acc-inner"><div class="acc-pad">
+          <p class="pane-note">支持任意 OpenAI 兼容接口（OpenAI / DeepSeek / 通义 / Moonshot / 自建网关）。留空则使用内置知识库作答。</p>
+
+          <div class="field">
+            <label class="label" for="setBaseUrl">Base URL</label>
+            <input class="input" id="setBaseUrl" placeholder="https://api.deepseek.com/v1" autocomplete="off" />
+            <div class="hint">以 <code>/v1</code> 结尾，不要带 <code>/chat/completions</code></div>
+          </div>
+
+          <div class="field-grid">
+            <div class="field">
+              <label class="label" for="setApiKey">API Key</label>
+              <input class="input" id="setApiKey" type="password" placeholder="sk-..." autocomplete="new-password" />
+              <div class="hint" id="keyHint">留空表示不修改已保存的 Key</div>
+            </div>
+            <div class="field">
+              <label class="label" for="setModel">模型名</label>
+              <input class="input" id="setModel" placeholder="deepseek-chat" autocomplete="off" />
+              <div class="hint">写服务商文档里的模型 ID</div>
+            </div>
+          </div>
+
+          <div class="pane-foot">
+            <span class="dirty-tip" hidden>有未保存的修改</span>
+            <span class="test-result" id="testResult"></span>
+            <button class="btn ghost" id="btnTest" type="button">测试连接</button>
+            <button class="btn primary" id="btnSave" type="button">保存配置</button>
+          </div>
+        </div></div>
+      </div>
+    </section>
+
+    <!-- ========== 内容安全审计 ========== -->
+    <section class="acc-item" data-key="audit" id="g-audit">
+      <button class="acc-head" type="button" id="h-audit" aria-expanded="false" aria-controls="p-audit">
+        <span class="acc-ico">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M12 3l7 3v6c0 4.2-2.9 7.6-7 9-4.1-1.4-7-4.8-7-9V6z"/><path d="M9.2 12.1l2 2 3.6-3.9"/></svg>
+        </span>
+        <span class="acc-txt">
+          <b>内容安全审计</b>
+          <em>越界提问、危险内容、提示注入的拦截记录</em>
+        </span>
+        <span class="acc-side">
+          <span class="acc-meta" id="metaAudit">读取中…</span>
+          <svg class="acc-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+        </span>
+      </button>
+      <div class="acc-body" id="p-audit" role="region" aria-labelledby="h-audit">
+        <div class="acc-inner"><div class="acc-pad">
+          <div class="pane-lead">
+            <p class="pane-note">只记录被拦下的请求，正常问答不入库；IP 只保留前两段，危险词打码后存档。</p>
+            <button class="btn ghost sm" type="button" id="auRefresh">刷新</button>
+          </div>
+
+          <div class="au-kpis">
+            <div class="au-kpi"><span>近 7 天</span><b id="auTotal">0</b></div>
+            <div class="au-kpi"><span>今日</span><b id="auToday">0</b></div>
+            <div class="au-kpi"><span>危险内容</span><b id="auDanger" class="hot">0</b></div>
+            <div class="au-kpi"><span>提示注入</span><b id="auInject" class="warn">0</b></div>
+          </div>
+
+          <div class="au-toolbar">
+            <div class="fb-tabs au-tabs" role="tablist" aria-label="审计筛选">
+              <button class="fb-tab au-tab active" type="button" role="tab" data-au-kind="all">全部</button>
+              <button class="fb-tab au-tab" type="button" role="tab" data-au-kind="scope">越界</button>
+              <button class="fb-tab au-tab" type="button" role="tab" data-au-kind="danger">危险</button>
+              <button class="fb-tab au-tab" type="button" role="tab" data-au-kind="inject">注入</button>
+              <button class="fb-tab au-tab" type="button" role="tab" data-au-kind="care">自伤</button>
+            </div>
+          </div>
+
+          <div class="fb-list au-list" id="auList">
+            <div class="fb-empty">正在读取…</div>
+          </div>
+
+          <div class="au-rules" id="auRules"></div>
+
+          <div class="row-actions" id="auFoot" hidden>
+            <button class="btn ghost sm" type="button" id="auClear">清空审计日志</button>
+            <span class="hint" id="auRetention"></span>
+          </div>
+        </div></div>
+      </div>
+    </section>
+
+    <!-- ========== 站点品牌 ========== -->
+    <section class="acc-item" data-key="brand" id="g-brand">
+      <button class="acc-head" type="button" id="h-brand" aria-expanded="false" aria-controls="p-brand">
+        <span class="acc-ico">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="9" cy="9.5" r="1.2" fill="currentColor" stroke="none"/><circle cx="15" cy="9.5" r="1.2" fill="currentColor" stroke="none"/><circle cx="9.6" cy="15" r="1.2" fill="currentColor" stroke="none"/></svg>
+        </span>
+        <span class="acc-txt">
+          <b>站点品牌</b>
+          <em>名称、浏览器标题、Logo 与标签页图标</em>
+        </span>
+        <span class="acc-side">
+          <span class="acc-meta" id="metaBrand">—</span>
+          <svg class="acc-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+        </span>
+      </button>
+      <div class="acc-body" id="p-brand" role="region" aria-labelledby="h-brand">
+        <div class="acc-inner"><div class="acc-pad">
+          <div class="field-grid">
+            <div class="field">
+              <label class="label" for="setSiteName">站点名称</label>
+              <input class="input" id="setSiteName" maxlength="60" placeholder="MC Copilot" autocomplete="off" />
+              <div class="hint">左侧栏顶部与浏览器标签页标题</div>
+            </div>
+            <div class="field">
+              <label class="label" for="setSiteSub">副标题</label>
+              <input class="input" id="setSiteSub" maxlength="60" placeholder="服务器 AI 助手" autocomplete="off" />
+              <div class="hint">名称下方的一行小字，留空不显示</div>
+            </div>
+          </div>
+
+          <div class="field">
+            <label class="label" for="setSeoTitle">浏览器标题</label>
+            <input class="input" id="setSeoTitle" maxlength="120" placeholder="留空自动使用「站点名称 · 副标题」" autocomplete="off" />
+          </div>
+
+          <div class="sub-block">
+            <div class="sub-block-head">效果预览</div>
+            <div class="brand-preview-box">
+              <div class="brand-logo" id="logoThumb">
+                <svg width="22" height="22" viewBox="0 0 32 32" fill="none">
+                  <path d="M5 11.5 16 6l11 5.5L16 17z" fill="#4ade80"/>
+                  <path d="M5 11.5V21l11 5.5v-9.5z" fill="#22a35c"/>
+                  <path d="M27 11.5V21L16 26.5v-9.5z" fill="#15803d"/>
+                </svg>
+              </div>
+              <div class="brand-txt">
+                <div class="brand-name" id="namePreview">MC Copilot</div>
+                <div class="brand-sub" id="subPreview">服务器 AI 助手</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="asset-grid">
+            <div class="asset-card">
+              <div class="asset-card-head">站点 Logo <span>建议正方形 ≥256px</span></div>
+              <div class="asset-row">
+                <div class="favicon-thumb" id="logoMini">
+                  <svg width="18" height="18" viewBox="0 0 32 32" fill="none">
+                    <path d="M5 11.5 16 6l11 5.5L16 17z" fill="#4ade80"/>
+                    <path d="M5 11.5V21l11 5.5v-9.5z" fill="#22a35c"/>
+                    <path d="M27 11.5V21L16 26.5v-9.5z" fill="#15803d"/>
+                  </svg>
+                </div>
+                <div class="asset-actions">
+                  <button class="btn sm" id="btnPickLogo" type="button">上传图片</button>
+                  <button class="btn ghost sm" id="btnResetLogo" type="button">恢复默认</button>
+                  <input type="file" id="fileLogo" accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml" hidden />
+                </div>
+              </div>
+              <div class="asset-hint" id="logoHint">PNG / JPG / WEBP / SVG，1MB 以内</div>
+            </div>
+
+            <div class="asset-card">
+              <div class="asset-card-head">浏览器图标 <span>建议 256×256</span></div>
+              <div class="asset-row">
+                <div class="favicon-thumb" id="faviconThumb"><span>默认</span></div>
+                <div class="asset-actions">
+                  <button class="btn sm" id="btnPickFavicon" type="button">上传图标</button>
+                  <button class="btn ghost sm" id="btnResetFavicon" type="button">恢复默认</button>
+                  <input type="file" id="fileFavicon" accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml,image/x-icon,.ico" hidden />
+                </div>
+              </div>
+              <div class="asset-hint" id="faviconHint">PNG / ICO / SVG，1MB 以内，换图后刷新或重开标签页</div>
+            </div>
+          </div>
+
+          <div class="pane-foot">
+            <span class="dirty-tip" hidden>有未保存的修改</span>
+            <span class="test-result" id="brandResult"></span>
+            <button class="btn primary" id="btnSaveBrand" type="button">保存品牌设置</button>
+          </div>
+        </div></div>
+      </div>
+    </section>
+
+    <!-- ========== 页脚与备案 ========== -->
+    <section class="acc-item" data-key="footer" id="g-footer">
+      <button class="acc-head" type="button" id="h-footer" aria-expanded="false" aria-controls="p-footer">
+        <span class="acc-ico">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><path d="M3.5 15.5h17"/><path d="M7 10h5"/></svg>
+        </span>
+        <span class="acc-txt">
+          <b>页脚与备案</b>
+          <em>版权信息、ICP 与公安备案号</em>
+        </span>
+        <span class="acc-side">
+          <span class="acc-meta" id="metaFooter">—</span>
+          <svg class="acc-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+        </span>
+      </button>
+      <div class="acc-body" id="p-footer" role="region" aria-labelledby="h-footer">
+        <div class="acc-inner"><div class="acc-pad">
+          <p class="pane-note">显示在前台每个页面底部。备案号下发后填入即可，留空的项不会展示。</p>
+
+          <div class="field">
+            <label class="label" for="setCopyright">版权信息</label>
+            <input class="input" id="setCopyright" maxlength="200" placeholder="© 2026 MC Copilot · 某某网络科技工作室" autocomplete="off" />
+          </div>
+
+          <div class="field-grid">
+            <div class="field">
+              <label class="label" for="setIcp">ICP 备案号</label>
+              <input class="input" id="setIcp" maxlength="80" placeholder="湘ICP备2026000000号-1" autocomplete="off" />
+              <div class="hint">点击后跳转工信部备案管理系统</div>
+            </div>
+            <div class="field">
+              <label class="label" for="setPolice">公安备案号</label>
+              <input class="input" id="setPolice" maxlength="80" placeholder="湘公网安备 43110302000123号" autocomplete="off" />
+              <div class="hint">链接按号码中的数字自动生成</div>
+            </div>
+          </div>
+
+          <div class="sub-block">
+            <div class="sub-block-head">前台效果预览</div>
+            <div class="foot-preview-box">
+              <div class="foot-inner" id="footPreviewInner">
+                <div class="foot-copy" id="footPreviewCopy">© 2026 MC Copilot</div>
+                <div class="foot-links" id="footPreviewLinks"></div>
+              </div>
+            </div>
+          </div>
+
+          <div class="pane-foot">
+            <span class="dirty-tip" hidden>有未保存的修改</span>
+            <span class="test-result" id="siteResult"></span>
+            <button class="btn primary" id="btnSaveSite" type="button">保存页脚</button>
+          </div>
+        </div></div>
+      </div>
+    </section>
+
+    <!-- ========== 访客反馈 ========== -->
+    <section class="acc-item" data-key="feedback" id="g-feedback">
+      <button class="acc-head" type="button" id="h-feedback" aria-expanded="false" aria-controls="p-feedback">
+        <span class="acc-ico">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M20 12a7.5 7.5 0 0 1-11 6.6L4 20l1.4-4.2A7.5 7.5 0 1 1 20 12z"/></svg>
+        </span>
+        <span class="acc-txt">
+          <b>访客反馈</b>
+          <em>前台三个入口提交的意见都会进这里</em>
+        </span>
+        <span class="acc-side">
+          <span class="acc-meta" id="metaFb">读取中…</span>
+          <svg class="acc-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+        </span>
+      </button>
+      <div class="acc-body" id="p-feedback" role="region" aria-labelledby="h-feedback">
+        <div class="acc-inner"><div class="acc-pad">
+          <div class="fb-toolbar">
+            <div class="fb-tabs" role="tablist" aria-label="反馈筛选">
+              <button class="fb-tab active" type="button" role="tab" data-fb-status="open">待处理 <b id="fbTabOpen">0</b></button>
+              <button class="fb-tab" type="button" role="tab" data-fb-status="done">已处理 <b id="fbTabDone">0</b></button>
+              <button class="fb-tab" type="button" role="tab" data-fb-status="all">全部 <b id="fbTabAll">0</b></button>
+            </div>
+            <button class="btn ghost sm" type="button" id="fbRefresh">刷新</button>
+          </div>
+
+          <div class="fb-list" id="fbList">
+            <div class="fb-empty">正在读取…</div>
+          </div>
+
+          <div class="row-actions" id="fbFoot" hidden>
+            <button class="btn ghost sm" type="button" id="fbClearDone">清空已处理</button>
+            <span class="hint" id="fbRetention"></span>
+          </div>
+        </div></div>
+      </div>
+    </section>
+
+    <!-- ========== 账号与安全 ========== -->
+    <section class="acc-item" data-key="account" id="g-account">
+      <button class="acc-head" type="button" id="h-account" aria-expanded="false" aria-controls="p-account">
+        <span class="acc-ico">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="4.5" y="10.5" width="15" height="9.5" rx="2.5"/><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5"/></svg>
+        </span>
+        <span class="acc-txt">
+          <b>账号与安全</b>
+          <em>管理密码、对外开放范围与限流说明</em>
+        </span>
+        <span class="acc-side">
+          <span class="acc-meta">已登录</span>
+          <svg class="acc-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+        </span>
+      </button>
+      <div class="acc-body" id="p-account" role="region" aria-labelledby="h-account">
+        <div class="acc-inner"><div class="acc-pad">
+          <p class="pane-note">用于登录后台。前台访客不需要密码，只有这里需要。</p>
+
+          <div class="field-grid three">
+            <div class="field">
+              <label class="label" for="pwOld">当前密码</label>
+              <input class="input" id="pwOld" type="password" autocomplete="current-password" />
+            </div>
+            <div class="field">
+              <label class="label" for="pwNew">新密码</label>
+              <input class="input" id="pwNew" type="password" autocomplete="new-password" />
+              <div class="hint">至少 8 位，建议大小写字母 + 数字</div>
+            </div>
+            <div class="field">
+              <label class="label" for="pwNew2">确认新密码</label>
+              <input class="input" id="pwNew2" type="password" autocomplete="new-password" />
+              <div class="hint">与上一栏保持一致</div>
+            </div>
+          </div>
+
+          <div class="pane-foot">
+            <span class="test-result" id="pwResult"></span>
+            <button class="btn" id="btnPw" type="button">更新密码</button>
+          </div>
+
+          <details class="pane-details">
+            <summary>对外开放说明</summary>
+            <ul class="quiet-list">
+              <li>前台 <b>日志诊断、AI 对话、服务器 Ping、Spark 性能分析、配置体检、命令速查</b> 均已公开，无需登录。</li>
+              <li>公开接口按 IP 限流：普通接口 60 次/分钟，AI 对话 15 次/分钟，防止被刷。</li>
+              <li>如果大模型 Key 是按量计费，建议设置消费上限，或只在本站展示不接入外部模型。</li>
+              <li>服务器 Ping 默认禁止探测内网地址，避免被当成扫描器。</li>
+            </ul>
+          </details>
+        </div></div>
+      </div>
+    </section>
+
+  </div>
+
+  <footer class="admin-foot">
+    <span>MC Copilot · 管理后台</span>
+    <a href="/">前台首页</a>
+  </footer>
+</div>
+
+<div class="toast" id="toast"></div>
+<script src="/static/admin.js?v=20261212e"></script>
+</body>
+</html>

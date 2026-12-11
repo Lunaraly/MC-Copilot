@@ -1,0 +1,53 @@
+[21:04:10] [main/INFO]: Loading Minecraft 1.19.2 with Fabric Loader 0.14.22
+[21:04:10] [main/INFO]: Loading 64 mods:
+	- fabric-api 0.76.1+1.19.2
+	- fabric-loader 0.14.22
+	- minecraft 1.19.2
+	- sodium 0.4.4+build.18
+	- iris 1.6.2+1.19.2
+	- optifine 1.19.2_HD_U_H9
+	- create 0.5.1.c
+	- architectury 6.5.85
+	- geckolib 3.0.57
+	- twilightforest 4.2.1518
+[21:04:12] [main/INFO]: SpongePowered MIXIN Subsystem Version=0.8.5
+[21:04:14] [main/WARN]: Mod resolution encountered an incompatible mod set!
+[21:04:14] [main/WARN]: A potential solution has been determined:
+[21:04:14] [main/WARN]: 	 - Replace mod 'OptiFine' (optifine) 1.19.2_HD_U_H9 with any version that is compatible with:
+[21:04:14] [main/WARN]: 		 - sodium 0.4.4
+[21:04:14] [main/WARN]: 	 - Remove mod 'Iris' (iris) 1.6.2+1.19.2
+[21:04:15] [main/ERROR]: Mod resolution failed
+[21:04:15] [main/ERROR]: Incompatible mod set!
+net.fabricmc.loader.impl.FormattedException: Mod resolution encountered an incompatible mod set!
+	at net.fabricmc.loader.impl.FabricLoaderImpl.load(FabricLoaderImpl.java:388) ~[fabric-loader-0.14.22.jar:?]
+	at net.fabricmc.loader.impl.launch.knot.Knot.init(Knot.java:142) ~[fabric-loader-0.14.22.jar:?]
+	at net.fabricmc.loader.impl.launch.knot.Knot.launch(Knot.java:68) ~[fabric-loader-0.14.22.jar:?]
+	Suppressed: java.lang.RuntimeException: Mod resolution failed
+Caused by: java.lang.RuntimeException: Missing or unsupported mandatory dependencies:
+	Mod 'Create' (create) 0.5.1.c requires any version of 'flywheel' which is missing
+	Mod 'Twilight Forest' (twilightforest) 4.2.1518 requires version 4.0.0 or later of 'geckolib', but only 3.0.57 is present
+[21:04:16] [main/ERROR]: Mixin apply failed mods/create.mixins.json:BlockEntityMixin -> net.minecraft.class_2586
+org.spongepowered.asm.mixin.transformer.throwables.InvalidMixinException: Critical injection failure: @Inject annotation on method onTick could not find target method in net.minecraft.class_2586
+	at org.spongepowered.asm.mixin.injection.struct.InjectionInfo.validateTargets(InjectionInfo.java:652) ~[mixin-0.8.5.jar:?]
+	at org.spongepowered.asm.mixin.transformer.MixinApplicatorStandard.applyMixin(MixinApplicatorStandard.java:331) ~[mixin-0.8.5.jar:?]
+	... 18 more
+[21:04:16] [main/ERROR]: Duplicate mod: create (0.5.1.c) already loaded from create-0.5.1.c.jar, ignoring create-0.5.1.b.jar
+[21:04:18] [main/ERROR]: Failed to load mod file /mods/optifine-1.19.2_HD_U_H9.jar
+[21:04:18] [main/ERROR]: java.lang.NoClassDefFoundError: net/optifine/Config
+	at net.optifine.Config.<clinit>(Config.java:42) ~[optifine-1.19.2_HD_U_H9.jar:?]
+Caused by: java.lang.ClassNotFoundException: net.optifine.Config
+[21:04:19] [main/ERROR]: java.lang.VerifyError: Bad type on operand stack
+	at net.minecraft.class_310.method_1551(class_310.java:1421) ~[client-intermediary.jar:?]
+[21:04:21] [main/ERROR]: Failed to load advancement minecraft:adventure/kill_all_mobs
+com.google.gson.JsonSyntaxException: Expected BEGIN_OBJECT but was STRING at line 1 column 12
+[21:04:21] [main/ERROR]: java.lang.StackOverflowError
+	at com.simibubi.create.content.contraptions.AbstractContraptionEntity.tick(AbstractContraptionEntity.java:214) ~[create-0.5.1.c.jar:?]
+	at com.simibubi.create.content.contraptions.AbstractContraptionEntity.tick(AbstractContraptionEntity.java:214) ~[create-0.5.1.c.jar:?]
+[21:04:23] [main/ERROR]: net.minecraft.server.MinecraftServer: Exception in server tick loop
+java.lang.RuntimeException: Ticking entity
+	at net.minecraft.server.level.ServerLevel.tick(ServerLevel.java:612) ~[server-intermediary.jar:?]
+	at net.minecraft.server.MinecraftServer.tickChildren(MinecraftServer.java:1614) ~[server-intermediary.jar:?]
+Caused by: java.lang.NullPointerException: Cannot invoke "net.minecraft.world.level.Level.getBlockState()" because "this.level" is null
+	at com.simibubi.create.content.contraptions.AbstractContraptionEntity.tick(AbstractContraptionEntity.java:198) ~[create-0.5.1.c.jar:?]
+[21:04:24] [main/ERROR]: This crash report has been saved to: /srv/mc/crash-reports/crash-2024-11-03_21.04.24-server.txt
+[21:04:24] [Server thread/INFO]: Stopping server
