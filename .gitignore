@@ -1,0 +1,24 @@
+# 运行期数据：密码哈希、AI Key、站点配置、上传图标、诊断记忆、反馈、审计、统计
+# 这些内容属于部署实例，任何情况下都不要提交
+data/
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# 环境变量与密钥
+.env
+.env.*
+*.pem
+*.key
+
+# 本地打包与系统文件
+*.zip
+*.tar.gz
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
