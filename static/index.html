@@ -9,7 +9,7 @@
 <meta name="description" content="面向服主的 Minecraft 服务器 AI 助手：日志诊断、崩溃分析、状态探测、配置生成与运维工具。" />
 <link rel="icon" href="/favicon.ico" />
 <link rel="apple-touch-icon" href="/favicon.ico" />
-<link rel="stylesheet" href="/static/styles.css?v=20261212e" />
+<link rel="stylesheet" href="/static/styles.css?v=20261212f" />
 </head>
 <body>
 <div class="app">
@@ -66,6 +66,14 @@
       <button class="nav-item" data-view="flags">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9l3 3-3 3M13 15h4"/></svg>
         启动参数
+      </button>
+      <button class="nav-item" data-view="motd">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 6h16M4 12h11M4 18h7"/><path d="M17 15l3 3-3 3"/></svg>
+        MOTD 编辑
+      </button>
+      <button class="nav-item" data-view="icon">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9.5" r="1.6"/><path d="M21 15.5L15.5 10 6 20"/></svg>
+        服务器图标
       </button>
       <button class="nav-item" data-view="commands">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v15.5A2.5 2.5 0 0 1 17.5 21H4z"/><path d="M8 7h8M8 11h8M8 15h5"/></svg>
@@ -633,6 +641,151 @@
         </div>
       </section>
 
+      <!-- ================= MOTD 编辑 ================= -->
+      <section class="view" id="view-motd">
+        <div class="split">
+          <div class="card">
+            <div class="card-head">
+              <div class="card-title">MOTD 编辑</div>
+              <button class="btn sm ghost" id="btnMotdReset">重置</button>
+            </div>
+
+            <div class="field">
+              <label class="label" for="motdLine1">第一行 <span class="small dim" id="motdCount1">0 字</span></label>
+              <input class="input motd-input" id="motdLine1" spellcheck="false"
+                value="§a生存服 §7| §e1.20.4 §7| §f欢迎加入" />
+            </div>
+            <div class="field">
+              <label class="label" for="motdLine2">第二行 <span class="small dim" id="motdCount2">0 字</span></label>
+              <input class="input motd-input" id="motdLine2" spellcheck="false"
+                value="§7群 §f123456789 §7· §a正版验证 §7· §b插件服 §7· §d永不删档" />
+            </div>
+
+            <div class="motd-tools">
+              <div class="motd-tool-row">
+                <span class="motd-tool-label">颜色</span>
+                <div class="motd-palette" id="motdPalette"></div>
+              </div>
+              <div class="motd-tool-row">
+                <span class="motd-tool-label">格式</span>
+                <div class="flex wrap gap6">
+                  <button class="motd-fmt" data-fmt="l" title="加粗（§l）">B</button>
+                  <button class="motd-fmt" data-fmt="o" title="斜体（§o）"><i>I</i></button>
+                  <button class="motd-fmt" data-fmt="n" title="下划线（§n）"><u>U</u></button>
+                  <button class="motd-fmt" data-fmt="m" title="删除线（§m）"><s>S</s></button>
+                  <button class="motd-fmt" data-fmt="k" title="随机字符（§k）">?</button>
+                  <button class="motd-fmt" data-fmt="r" title="清除本行所有格式（§r）">清</button>
+                </div>
+              </div>
+              <div class="motd-tool-row">
+                <span class="motd-tool-label">渐变</span>
+                <div class="flex wrap gap8 aic">
+                  <input type="color" class="motd-color" id="motdColorA" value="#4ade80" aria-label="渐变起始色" />
+                  <span class="small dim">→</span>
+                  <input type="color" class="motd-color" id="motdColorB" value="#7dd3fc" aria-label="渐变结束色" />
+                  <button class="btn sm ghost" id="btnMotdGradient">应用到选中 / 整行</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="note mt12" id="motdHint">
+              光标停在要改的那一行，点颜色或格式即可插入代码。输入框里 <b>§</b> 和 <b>&amp;</b> 都认；
+              渐变需要 1.16+ 的十六进制格式，长 MOTD 在客户端会被截断。
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <div class="card-title">服务器列表预览</div>
+              <span class="small dim">按客户端排版模拟</span>
+            </div>
+
+            <div class="mc-list">
+              <div class="mc-entry">
+                <div class="mc-icon-ph" aria-hidden="true"></div>
+                <div class="mc-info">
+                  <div class="mc-top">
+                    <span class="mc-title">Minecraft 服务器</span>
+                    <span class="mc-count"><b>12</b>/30</span>
+                  </div>
+                  <div class="mc-motd" id="motdPreview1"></div>
+                  <div class="mc-motd" id="motdPreview2"></div>
+                </div>
+                <div class="mc-signal"><i></i><i></i><i></i><i></i><i></i></div>
+              </div>
+            </div>
+
+            <div class="divider"></div>
+            <div class="flex between aic mb8">
+              <div class="card-title">server.properties</div>
+              <span class="small dim" id="motdWarn"></span>
+            </div>
+            <pre class="codebox motd-props" id="motdProps" style="max-height:180px;overflow:auto"></pre>
+            <div class="flex gap8 mt12 wrap">
+              <button class="btn sm primary" id="btnCopyMotd">复制 motd 行</button>
+              <button class="btn sm ghost" id="btnCopyMotdRaw">复制 § 原文</button>
+              <button class="btn sm ghost" id="btnCopyMotdAmp">复制 &amp; 代码（插件用）</button>
+            </div>
+            <div class="note mt12">
+              直接粘进 <b>server.properties</b> 替换原有的 <b>motd=</b> 行，重启服务端生效。
+              properties 文件里 § 要写成 <b>\u00A7</b>，上面已经替你转好了。
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ================= 服务器图标 ================= -->
+      <section class="view" id="view-icon">
+        <div class="split">
+          <div class="card">
+            <div class="card-head"><div class="card-title">图标文件</div><span class="small dim">仅 PNG</span></div>
+            <div class="drop" id="iconDrop">
+              <div class="drop-icon">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M12 16V4"/><path d="M7 9l5-5 5 5"/><path d="M4 20h16"/></svg>
+              </div>
+              <strong>拖入图片，或点击选择</strong>
+              <span>PNG · 建议 64×64 · 不超过 8MB</span>
+              <input type="file" id="iconInput" accept="image/png,.png" class="hidden" />
+            </div>
+
+            <div id="iconInfo" class="mt12"></div>
+
+            <div class="field mt16">
+              <label class="label" for="iconSmooth">缩放方式</label>
+              <select class="select" id="iconSmooth">
+                <option value="0">像素风格（最近邻，保留锐利边缘）</option>
+                <option value="1">平滑（适合照片或渐变图）</option>
+              </select>
+            </div>
+            <div class="note">
+              客户端只认 <b>64×64</b> 的 PNG。其他尺寸会被拉伸变形或直接不显示；
+              文件名必须是 <b>server-icon.png</b>，放在服务端根目录（与 server.jar 同级）。
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <div class="card-title">处理结果</div>
+              <button class="btn sm primary" id="btnIconDownload" disabled>下载 server-icon.png</button>
+            </div>
+
+            <div class="icon-stage" id="iconStage">
+              <div class="icon-empty" id="iconEmpty">上传后这里会显示 64×64 原图与服务器列表里的实际大小对比</div>
+              <div class="icon-cell">
+                <div class="icon-frame"><canvas id="iconCanvas" width="64" height="64"></canvas></div>
+                <span class="small dim">64 × 64 原尺寸</span>
+              </div>
+              <div class="icon-cell">
+                <div class="icon-frame list"><canvas id="iconCanvas2" width="64" height="64"></canvas></div>
+                <span class="small dim">服务器列表实际大小</span>
+              </div>
+            </div>
+
+            <div id="iconChecks" class="icon-checks mt16"></div>
+          </div>
+        </div>
+      </section>
+
       <!-- ================= 命令速查 ================= -->
       <section class="view" id="view-commands">
         <div class="card">
@@ -721,8 +874,41 @@
   </div>
 </div>
 
+<!-- 分享诊断报告 -->
+<div class="modal" id="shareModal" aria-hidden="true">
+  <div class="modal-box" role="dialog" aria-modal="true" aria-labelledby="shareTitle">
+    <div class="modal-head">
+      <div>
+        <h3 id="shareTitle">分享诊断报告</h3>
+        <p id="shareSub">生成一个只读链接，到期自动失效</p>
+      </div>
+      <button class="x-btn" id="shareClose" type="button" aria-label="关闭">×</button>
+    </div>
+
+    <div id="shareLoading" class="share-loading">正在生成链接…</div>
+
+    <div id="shareReady" hidden>
+      <div class="field">
+        <label class="label">分享链接</label>
+        <div class="share-link-row">
+          <input class="input mono" id="shareUrl" readonly />
+          <button class="btn sm primary" id="btnCopyShare" type="button">复制</button>
+        </div>
+      </div>
+      <div class="share-meta" id="shareMeta"></div>
+      <div class="flex gap8 mt16 wrap">
+        <a class="btn sm ghost" id="shareOpen" href="#" target="_blank" rel="noopener">打开页面</a>
+        <a class="btn sm ghost" id="shareMd" href="#">下载 Markdown</a>
+      </div>
+      <p class="fb-note">报告包含服务端版本、问题清单与少量日志片段，可能带玩家名。发给谁由你决定。</p>
+    </div>
+
+    <div class="share-error" id="shareError" hidden></div>
+  </div>
+</div>
+
 <div class="toast" id="toast"></div>
 
-<script src="/static/app.js?v=20261212e"></script>
+<script src="/static/app.js?v=20261212f"></script>
 </body>
 </html>

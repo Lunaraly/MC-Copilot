@@ -14,7 +14,7 @@ from typing import Any
 from urllib.parse import quote
 
 from fastapi import FastAPI, File, Form, Header, HTTPException, Request, UploadFile
-from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.routing import APIRoute
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
@@ -28,6 +28,7 @@ import feedback
 import guard as content_guard
 import knowledge
 import mcping
+import share
 import siteinfo
 import spark as spark_report
 import stats
@@ -47,12 +48,13 @@ async def _lifespan(_app: FastAPI):
     feedback.cleanup(force=True)
     audit.cleanup(force=True)
     stats.cleanup(force=True)
+    share.cleanup(force=True)
     yield
 
 
 app = FastAPI(
     title="MC Copilot",
-    version="1.0.0",
+    version="1.4.2",
     docs_url="/api/docs",
     redoc_url=None,
     lifespan=_lifespan,
@@ -85,6 +87,8 @@ ADMIN_HIDDEN_PATHS = (
 CHAT_RATE_PER_MIN = int(os.environ.get("CHAT_RATE_PER_MIN", "15"))
 # 反馈是人工阅读的，单独压低频率：正常用户不会一分钟发五条
 FEEDBACK_RATE_PER_MIN = int(os.environ.get("FEEDBACK_RATE_PER_MIN", "5"))
+# 分享会写一份快照到磁盘，单独限流；正常用户不会连点十次
+SHARE_RATE_PER_MIN = int(os.environ.get("SHARE_RATE_PER_MIN", "10"))
 # 反复触发危险内容 / 提示注入的 IP 会被临时静默，避免有人拿本站试越狱
 GUARD_STRIKE_MAX = int(os.environ.get("GUARD_STRIKE_MAX", "6"))
 GUARD_STRIKE_WINDOW = int(os.environ.get("GUARD_STRIKE_WINDOW", "600"))
@@ -222,6 +226,9 @@ async def guard(request: Request, call_next):
         elif path == "/api/feedback":
             limit = FEEDBACK_RATE_PER_MIN
             bucket_key = ip + "|feedback"
+        elif path == "/api/share":
+            limit = SHARE_RATE_PER_MIN
+            bucket_key = ip + "|share"
         else:
             limit = RATE_LIMIT_PER_MIN
             bucket_key = ip + "|api"
@@ -453,6 +460,64 @@ def last_analysis(x_client_id: str | None = Header(default=None)) -> dict[str, A
 @app.delete("/api/analysis/last")
 def drop_last_analysis(x_client_id: str | None = Header(default=None)) -> dict[str, Any]:
     return {"ok": analysis_store.clear(x_client_id or "")}
+
+
+# 分享页是服务端渲染的纯 HTML：不加载脚本、不引用外部资源，禁止被搜索引擎收录
+_SHARE_HEADERS = {
+    "Content-Security-Policy": (
+        "default-src 'none'; style-src 'unsafe-inline'; img-src data:; "
+        "base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+    ),
+    "X-Robots-Tag": "noindex, nofollow, noarchive",
+    "Referrer-Policy": "no-referrer",
+    "Cache-Control": "no-store",
+}
+
+
+@app.post("/api/share")
+async def create_share(
+    request: Request,
+    x_client_id: str | None = Header(default=None),
+) -> JSONResponse:
+    """把本浏览器最近一次诊断固化成只读链接。没有诊断记录时明确拒绝。"""
+    data = analysis_store.load(x_client_id or "")
+    if not data:
+        raise HTTPException(400, "没有可分享的诊断记录，请先做一次日志诊断")
+    # 写盘 + 目录清理是同步 IO，放线程池，避免并发点分享时堵住事件循环
+    res = await run_in_threadpool(share.create, data.get("analysis") or {})
+    if not res:
+        raise HTTPException(500, "生成分享链接失败，请稍后再试")
+    stats.log("share", x_client_id or "", request.headers.get("user-agent", ""))
+    return JSONResponse({
+        "ok": True,
+        "id": res["id"],
+        "url": res["url"],
+        "expires_at": res["expires"],
+        "retention_days": share.TTL_DAYS,
+    })
+
+
+@app.get("/s/{sid}.md")
+def share_markdown(sid: str) -> Response:
+    """分享报告的 Markdown 版，方便直接转发到群里或存档。"""
+    data = share.load(sid)
+    if not data:
+        raise HTTPException(404, "链接不存在或已过期")
+    created = int(float(data.get("created") or time.time()))
+    fname = time.strftime("mc-diagnosis-%Y%m%d-%H%M.md", time.localtime(created))
+    return Response(
+        content=share.render_md(data),
+        media_type="text/markdown; charset=utf-8",
+        headers={**_SHARE_HEADERS, "Content-Disposition": f'attachment; filename="{fname}"'},
+    )
+
+
+@app.get("/s/{sid}")
+def share_page(sid: str) -> Response:
+    data = share.load(sid)
+    if not data:
+        return HTMLResponse(share.render_missing(), status_code=404, headers=_SHARE_HEADERS)
+    return HTMLResponse(share.render_html(data, sid), headers=_SHARE_HEADERS)
 
 
 @app.post("/api/feedback")

@@ -489,6 +489,7 @@
   const ST_FEATURE = [
     ["chat", "AI 对话"], ["diag", "日志诊断"], ["spark", "Spark"],
     ["ping", "Ping 检测"], ["cfg", "配置体检"], ["kb", "知识库"], ["fb", "意见反馈"],
+    ["share", "报告分享"],
   ];
   const ST_GUARD = [
     ["scope", "超出范围"], ["danger", "危险内容"], ["inject", "提示注入"],

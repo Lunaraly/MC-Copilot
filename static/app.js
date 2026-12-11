@@ -23,6 +23,8 @@
     configcheck: ["配置体检", "20 项规则检查 server.properties 与 Paper 配置"],
     config: ["配置生成", "按场景生成 server.properties"],
     flags: ["启动参数", "Aikar 参数，按内存自动适配"],
+    motd: ["MOTD 编辑", "颜色、渐变与实时预览，输出可直接粘贴的配置"],
+    icon: ["服务器图标", "校验 64×64，自动缩放并生成 server-icon.png"],
     commands: ["命令速查", "常用指令、权限等级与用途"],
   };
 
@@ -503,6 +505,10 @@
             <span class="tag">错误 ${a.stats.errors}</span>
             <span class="tag">警告 ${a.stats.warns}</span>
             <span class="tag">玩家 ${a.stats.unique_players}</span>
+            <button class="btn sm ghost" data-share title="生成只读分享链接，方便发到群里求助">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M10 13a5 5 0 0 0 7.1 0l2.4-2.4a5 5 0 0 0-7.1-7.1L11 5"/><path d="M14 11a5 5 0 0 0-7.1 0L4.5 13.4a5 5 0 0 0 7.1 7.1L13 19"/></svg>
+              分享报告
+            </button>
             <button class="btn sm ghost" data-export title="导出 Markdown 诊断报告">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M12 3v12"/><path d="M7 11l5 5 5-5"/><path d="M4 20h16"/></svg>
               导出报告
@@ -586,6 +592,64 @@
     a.click();
     URL.revokeObjectURL(url);
     toast("报告已导出");
+  }
+
+  /* ---------------- 诊断报告分享 ---------------- */
+  function openShare() {
+    const m = $("#shareModal");
+    if (!m) return;
+    m.classList.add("open");
+    m.setAttribute("aria-hidden", "false");
+    document.body.style.overflow = "hidden";
+    setTimeout(() => $("#shareClose").focus(), 30);
+  }
+
+  function closeShare() {
+    const m = $("#shareModal");
+    if (!m) return;
+    m.classList.remove("open");
+    m.setAttribute("aria-hidden", "true");
+    document.body.style.overflow = "";
+  }
+
+  let sharing = false;
+
+  async function shareReport() {
+    if (!state.analysis) { toast("先上传日志做一次诊断，才有报告可分享", true); return; }
+    if (sharing) return;
+    sharing = true;
+    openShare();
+    const loading = $("#shareLoading");
+    const ready = $("#shareReady");
+    const err = $("#shareError");
+    loading.hidden = false;
+    ready.hidden = true;
+    err.hidden = true;
+    try {
+      const r = await api("/api/share", { method: "POST" });
+      const url = location.origin + r.url;
+      $("#shareUrl").value = url;
+      $("#shareOpen").href = r.url;
+      $("#shareMd").href = r.url + ".md";
+      const d = new Date((r.expires_at || 0) * 1000);
+      const fmt = isNaN(d.getTime()) ? "" :
+        `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+      $("#shareMeta").textContent = fmt
+        ? `只读页面 · ${r.retention_days || 7} 天后（${fmt}）自动失效`
+        : `只读页面 · ${r.retention_days || 7} 天后自动失效`;
+      loading.hidden = true;
+      ready.hidden = false;
+      // 桌面端剪贴板一般可用，直接复制省一步；失败不提示，用户可手动点复制
+      if (navigator.clipboard && window.isSecureContext) {
+        navigator.clipboard.writeText(url).then(() => toast("链接已复制，直接发给对方就行"), () => {});
+      }
+    } catch (e) {
+      loading.hidden = true;
+      err.hidden = false;
+      err.textContent = e.message || "生成失败，请稍后再试";
+    } finally {
+      sharing = false;
+    }
   }
 
   /* ---------------- 聊天 ---------------- */
@@ -1004,6 +1068,326 @@
       "启动脚本包含自动重启循环（Windows）；Linux 建议交给 systemd 托管，避免脚本循环掩盖崩溃。",
     ];
     $("#flagsExplain").innerHTML = explain.map((e) => "· " + e).join("<br/>");
+  }
+
+  /* ---------------- MOTD 编辑 ---------------- */
+  const MOTD_COLORS = [
+    ["0", "#000000", "黑色"], ["1", "#0000AA", "深蓝"], ["2", "#00AA00", "深绿"], ["3", "#00AAAA", "深青"],
+    ["4", "#AA0000", "深红"], ["5", "#AA00AA", "紫色"], ["6", "#FFAA00", "金色"], ["7", "#AAAAAA", "灰色"],
+    ["8", "#555555", "深灰"], ["9", "#5555FF", "蓝色"], ["a", "#55FF55", "绿色"], ["b", "#55FFFF", "青色"],
+    ["c", "#FF5555", "红色"], ["d", "#FF55FF", "粉色"], ["e", "#FFFF55", "黄色"], ["f", "#FFFFFF", "白色"],
+  ];
+  const MOTD_HEX = MOTD_COLORS.reduce((m, [c, h]) => (m[c] = h, m), {});
+  const MOTD_OBF = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789#$%&*+-=?";
+  const MOTD_DEFAULT = {
+    l1: "§a生存服 §7| §e1.20.4 §7| §f欢迎加入",
+    l2: "§7群 §f123456789 §7· §a正版验证 §7· §b插件服 §7· §d永不删档",
+  };
+  let motdTarget = null;
+
+  // § 大小写都认；& 只认小写，避免把 "A&B 工作室" 里的 &B 当成颜色代码吃掉
+  const stripMotd = (s) => String(s || "")
+    .replace(/§[0-9a-fk-orx]/gi, "")
+    .replace(/&[0-9a-fk-or]/g, "");
+
+  function parseMotd(text) {
+    const segs = [];
+    let cur = { text: "", color: null, bold: false, italic: false, underline: false, strike: false, obfuscated: false };
+    const flush = () => { if (cur.text) segs.push(cur); cur = Object.assign({}, cur, { text: "" }); };
+    const src = String(text || "");
+    for (let i = 0; i < src.length; i++) {
+      const ch = src[i];
+      if ((ch === "§" || ch === "&") && i + 1 < src.length) {
+        let code = src[i + 1];
+        if (ch === "§") code = code.toLowerCase();
+        if ("0123456789abcdefklmnorx".indexOf(code) >= 0) {
+          flush();
+          i += 1;
+          if (code === "x") {
+            // 十六进制颜色：§x§R§R§G§G§B§B
+            const hex = [];
+            let j = i + 1;
+            while (hex.length < 6 && j + 1 < src.length && (src[j] === "§" || src[j] === "&")) {
+              hex.push(src[j + 1]);
+              j += 2;
+            }
+            if (hex.length === 6 && hex.every((h) => /[0-9a-fA-F]/.test(h))) {
+              cur.color = "#" + hex.join("");
+              i = j - 1;
+            } else {
+              i -= 1;
+            }
+            continue;
+          }
+          if ("0123456789abcdef".indexOf(code) >= 0) {
+            // 换颜色会重置格式，和客户端行为一致
+            cur.color = MOTD_HEX[code];
+            cur.bold = cur.italic = cur.underline = cur.strike = cur.obfuscated = false;
+          } else if (code === "k") cur.obfuscated = true;
+          else if (code === "l") cur.bold = true;
+          else if (code === "m") cur.strike = true;
+          else if (code === "n") cur.underline = true;
+          else if (code === "o") cur.italic = true;
+          else if (code === "r") {
+            cur.color = null;
+            cur.bold = cur.italic = cur.underline = cur.strike = cur.obfuscated = false;
+          }
+          continue;
+        }
+      }
+      cur.text += ch;
+    }
+    flush();
+    return segs;
+  }
+
+  function motdPreviewHtml(text) {
+    const segs = parseMotd(text);
+    if (!segs.length) return "";
+    let idx = 0;
+    return segs.map((s) => {
+      const style = [`color:${s.color || "#FFFFFF"}`];
+      if (s.bold) style.push("font-weight:700");
+      if (s.italic) style.push("font-style:italic");
+      if (s.underline) style.push("text-decoration:underline");
+      if (s.strike) style.push("text-decoration:line-through");
+      let body = s.text;
+      if (s.obfuscated) {
+        body = Array.from(body).map((c, i) => MOTD_OBF[(c.codePointAt(0) * 7 + i * 13 + (idx += 1)) % MOTD_OBF.length]).join("");
+      }
+      return `<span style="${style.join(";")}">${esc(body)}</span>`;
+    }).join("");
+  }
+
+  function motdPropsValue(l1, l2) {
+    const esc1 = (s) => String(s || "")
+      .replace(/&([0-9a-fk-or])/g, "§$1")
+      .replace(/\\/g, "\\\\")
+      .replace(/§/g, "\\u00A7");
+    const a = esc1(l1);
+    const b = esc1(l2);
+    return b ? a + "\\n" + b : a;
+  }
+
+  function renderMotd() {
+    const l1 = $("#motdLine1").value;
+    const l2 = $("#motdLine2").value;
+    $("#motdPreview1").innerHTML = motdPreviewHtml(l1);
+    $("#motdPreview2").innerHTML = motdPreviewHtml(l2);
+    const n1 = stripMotd(l1).length;
+    const n2 = stripMotd(l2).length;
+    $("#motdCount1").textContent = `${n1} 字`;
+    $("#motdCount2").textContent = `${n2} 字`;
+    $("#motdProps").textContent = "motd=" + motdPropsValue(l1, l2);
+    const over = [n1 > 55 ? `第一行 ${n1} 字` : "", n2 > 55 ? `第二行 ${n2} 字` : ""].filter(Boolean);
+    const warn = $("#motdWarn");
+    warn.textContent = over.length ? `${over.join(" / ")}，客户端可能截断` : "";
+    warn.style.color = over.length ? "var(--amber)" : "";
+  }
+
+  function insertMotdCode(code) {
+    const el = motdTarget || $("#motdLine1");
+    if (!el) return;
+    const start = el.selectionStart == null ? el.value.length : el.selectionStart;
+    const end = el.selectionEnd == null ? start : el.selectionEnd;
+    const sel = el.value.slice(start, end);
+    const ins = "§" + code;
+    el.value = el.value.slice(0, start) + ins + sel + el.value.slice(end);
+    const pos = start + ins.length + sel.length;
+    el.focus();
+    try { el.setSelectionRange(pos, pos); } catch (_) { /* ignore */ }
+    renderMotd();
+  }
+
+  function applyMotdGradient() {
+    const el = motdTarget || $("#motdLine1");
+    if (!el) return;
+    const start = el.selectionStart == null ? 0 : el.selectionStart;
+    const end = el.selectionEnd == null ? 0 : el.selectionEnd;
+    const hasSel = end > start;
+    const from = hasSel ? start : 0;
+    const to = hasSel ? end : el.value.length;
+    const plain = stripMotd(el.value.slice(from, to));
+    if (!plain) { toast("选中要上色的文字，或先输入内容", true); return; }
+    const hex2rgb = (h) => [parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16)];
+    const a = hex2rgb($("#motdColorA").value || "#4ade80");
+    const b = hex2rgb($("#motdColorB").value || "#7dd3fc");
+    const chars = Array.from(plain);
+    const n = Math.max(chars.length - 1, 1);
+    const out = chars.map((ch, i) => {
+      const t = chars.length === 1 ? 0 : i / n;
+      const rgb = a.map((v, k) => Math.round(v + (b[k] - v) * t));
+      // 每个通道写成 §R§R 两个半字节
+      const pair = rgb.map((v) => "§" + Math.floor(v / 16).toString(16) + "§" + (v % 16).toString(16)).join("");
+      return "§x" + pair + ch;
+    }).join("");
+    el.value = el.value.slice(0, from) + out + el.value.slice(to);
+    const pos = from + out.length;
+    el.focus();
+    try { el.setSelectionRange(pos, pos); } catch (_) { /* ignore */ }
+    renderMotd();
+    toast("已应用渐变");
+  }
+
+  function initMotd() {
+    const pal = $("#motdPalette");
+    if (!pal) return;
+    pal.innerHTML = MOTD_COLORS.map(([code, hex, name]) =>
+      `<button type="button" class="motd-swatch" data-code="${code}" title="${esc(name)}（§${code}）" aria-label="${esc(name)}" style="--sw:${hex}"></button>`
+    ).join("");
+    pal.addEventListener("click", (e) => {
+      const b = e.target.closest("[data-code]");
+      if (b) insertMotdCode(b.dataset.code);
+    });
+    $("#motdLine1").addEventListener("focus", (e) => { motdTarget = e.target; });
+    $("#motdLine2").addEventListener("focus", (e) => { motdTarget = e.target; });
+    ["input", "keyup", "click", "select"].forEach((ev) => {
+      $("#motdLine1").addEventListener(ev, renderMotd);
+      $("#motdLine2").addEventListener(ev, renderMotd);
+    });
+    $$(".motd-fmt").forEach((b) => b.addEventListener("click", () => insertMotdCode(b.dataset.fmt)));
+    $("#btnMotdGradient").addEventListener("click", applyMotdGradient);
+    $("#btnMotdReset").addEventListener("click", () => {
+      $("#motdLine1").value = MOTD_DEFAULT.l1;
+      $("#motdLine2").value = MOTD_DEFAULT.l2;
+      renderMotd();
+    });
+    $("#btnCopyMotd").addEventListener("click", () => copyText($("#motdProps").textContent));
+    $("#btnCopyMotdRaw").addEventListener("click", () => {
+      const l2 = $("#motdLine2").value;
+      copyText($("#motdLine1").value + (l2 ? "\n" + l2 : ""));
+    });
+    $("#btnCopyMotdAmp").addEventListener("click", () => {
+      const toAmp = (s) => String(s || "").replace(/§/g, "&");
+      const l2 = $("#motdLine2").value;
+      copyText(toAmp($("#motdLine1").value) + (l2 ? "\n" + toAmp(l2) : ""));
+    });
+    motdTarget = $("#motdLine1");
+    renderMotd();
+  }
+
+  /* ---------------- 服务器图标 ---------------- */
+  const iconState = { img: null, name: "", w: 0, h: 0, bytes: 0 };
+
+  function iconCheck(kind, text) {
+    return `<div class="icon-check ${kind}"><span class="ic-dot"></span><span>${esc(text)}</span></div>`;
+  }
+
+  async function loadIconFile(file) {
+    if (!file) return;
+    if (file.size > 8 * 1024 * 1024) { toast("图片超过 8MB，换一张小一点的", true); return; }
+    let head;
+    try {
+      head = new Uint8Array(await file.slice(0, 8).arrayBuffer());
+    } catch (_) {
+      toast("读取文件失败", true);
+      return;
+    }
+    const png = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+    if (!png.every((b, i) => head[i] === b)) {
+      toast("只支持 PNG：客户端不识别 JPG / WebP / SVG", true);
+      return;
+    }
+    const url = await new Promise((resolve, reject) => {
+      // 不用 blob: —— 站点的 CSP 只放行 self 与 data:，blob 图会被拦下
+      const fr = new FileReader();
+      fr.onload = () => resolve(String(fr.result || ""));
+      fr.onerror = () => reject(new Error("read"));
+      fr.readAsDataURL(file);
+    }).catch(() => "");
+    if (!url) { toast("读取文件失败", true); return; }
+
+    const img = new Image();
+    img.onload = () => {
+      iconState.img = img;
+      iconState.name = file.name || "icon.png";
+      iconState.w = img.naturalWidth;
+      iconState.h = img.naturalHeight;
+      iconState.bytes = file.size;
+      renderIcon();
+    };
+    img.onerror = () => toast("图片无法解析，可能文件已损坏", true);
+    img.src = url;
+  }
+
+  function renderIcon() {
+    const c1 = $("#iconCanvas");
+    const c2 = $("#iconCanvas2");
+    const info = $("#iconInfo");
+    const checks = $("#iconChecks");
+    if (!c1 || !iconState.img) return;
+    const smooth = $("#iconSmooth").value === "1";
+    const ctx = c1.getContext("2d");
+    ctx.clearRect(0, 0, 64, 64);
+    ctx.imageSmoothingEnabled = smooth;
+    ctx.imageSmoothingQuality = "high";
+    ctx.drawImage(iconState.img, 0, 0, 64, 64);
+
+    const ctx2 = c2.getContext("2d");
+    ctx2.clearRect(0, 0, 64, 64);
+    ctx2.imageSmoothingEnabled = false;
+    ctx2.drawImage(c1, 0, 0);
+
+    // 统计透明像素：客户端对半透明图标的处理不一致，很多会显示黑底
+    let transparent = 0;
+    try {
+      const data = ctx.getImageData(0, 0, 64, 64).data;
+      for (let i = 3; i < data.length; i += 4) if (data[i] < 250) transparent += 1;
+    } catch (_) { /* ignore */ }
+
+    const stage = $("#iconStage");
+    if (stage) stage.classList.add("has-icon");
+    const exact = iconState.w === 64 && iconState.h === 64;
+    const square = iconState.w === iconState.h;
+    info.innerHTML = `
+      <div class="icon-file">
+        <span class="mono">${esc(iconState.name)}</span>
+        <span class="small dim">${iconState.w} × ${iconState.h} · ${(iconState.bytes / 1024).toFixed(1)} KB</span>
+      </div>`;
+
+    const rows = [];
+    rows.push(iconCheck("ok", "格式为 PNG，客户端可识别"));
+    if (exact) rows.push(iconCheck("ok", "尺寸正好 64×64，无需缩放"));
+    else if (square) rows.push(iconCheck("warn", `已从 ${iconState.w}×${iconState.h} 缩放到 64×64，细节会损失`));
+    else rows.push(iconCheck("bad", `原图不是正方形（${iconState.w}×${iconState.h}），会被拉伸变形，建议先裁剪`));
+    if (transparent > 0) {
+      rows.push(iconCheck("warn", `有 ${Math.round((transparent / 4096) * 100)}% 像素带透明通道，部分客户端会显示为黑底`));
+    } else {
+      rows.push(iconCheck("ok", "不透明，任何客户端都能正常显示"));
+    }
+    if (iconState.bytes > 512 * 1024) rows.push(iconCheck("warn", "文件偏大（超过 512KB），建议压缩后再用"));
+    checks.innerHTML = rows.join("");
+    $("#btnIconDownload").disabled = false;
+  }
+
+  function initIcon() {
+    const drop = $("#iconDrop");
+    if (!drop) return;
+    $("#iconInput").addEventListener("change", (e) => {
+      if (e.target.files && e.target.files[0]) loadIconFile(e.target.files[0]);
+      e.target.value = "";
+    });
+    drop.addEventListener("click", () => $("#iconInput").click());
+    ["dragenter", "dragover"].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.add("over"); }));
+    ["dragleave", "drop"].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.remove("over"); }));
+    drop.addEventListener("drop", (e) => {
+      const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+      if (f) loadIconFile(f);
+    });
+    $("#iconSmooth").addEventListener("change", renderIcon);
+    $("#btnIconDownload").addEventListener("click", () => {
+      if (!iconState.img) return;
+      $("#iconCanvas").toBlob((blob) => {
+        if (!blob) { toast("导出失败，请换个浏览器试试", true); return; }
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = "server-icon.png";
+        a.click();
+        URL.revokeObjectURL(url);
+        toast("已下载 server-icon.png");
+      }, "image/png");
+    });
   }
 
   /* ---------------- 命令速查 ---------------- */
@@ -1640,6 +2024,17 @@ max-players=100
 
     document.addEventListener("click", (e) => {
       if (e.target.closest("[data-export]")) exportReport();
+      if (e.target.closest("[data-share]")) shareReport();
+    });
+
+    // 分享弹窗
+    $("#shareClose").addEventListener("click", closeShare);
+    $("#shareModal").addEventListener("click", (e) => {
+      if (e.target === $("#shareModal")) closeShare();
+    });
+    $("#btnCopyShare").addEventListener("click", () => copyText($("#shareUrl").value));
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && $("#shareModal").classList.contains("open")) closeShare();
     });
 
     // 文件
@@ -1780,6 +2175,9 @@ max-players=100
       const box = b.closest(".codebox");
       if (box) copyText(box.textContent.replace("复制", "").trim());
     });
+
+    initMotd();
+    initIcon();
 
   }
 

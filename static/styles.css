@@ -1446,3 +1446,224 @@ body.fb-open { overflow: hidden; }
   .fb-note { display: none; }
   .fb-actions .btn { min-height: 40px; }
 }
+
+/* ============ MOTD 编辑 ============ */
+.motd-input {
+  font-family: var(--mono);
+  font-size: 12.8px;
+  letter-spacing: .2px;
+}
+.motd-tools { margin-top: 4px; display: flex; flex-direction: column; gap: 10px; }
+.motd-tool-row { display: flex; align-items: center; gap: 10px; }
+.motd-tool-label {
+  flex: 0 0 34px;
+  font-size: 11.5px;
+  color: var(--dim);
+}
+.motd-palette {
+  display: grid;
+  grid-template-columns: repeat(8, 20px);
+  gap: 5px;
+}
+.motd-swatch {
+  width: 20px; height: 20px;
+  border-radius: 5px;
+  border: 1px solid rgba(255, 255, 255, .14);
+  background: var(--sw);
+  cursor: pointer;
+  padding: 0;
+  transition: transform .12s ease, box-shadow .12s ease;
+}
+.motd-swatch:hover { transform: translateY(-1px); box-shadow: 0 0 0 2px rgba(74, 222, 128, .35); }
+.motd-fmt {
+  min-width: 30px; height: 27px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid var(--line-2);
+  background: #121d18;
+  color: #cfe4d8;
+  font-size: 12px;
+  cursor: pointer;
+  line-height: 1;
+}
+.motd-fmt:hover { border-color: #3a5a48; color: #fff; }
+.motd-color {
+  width: 34px; height: 27px;
+  padding: 2px;
+  border: 1px solid var(--line-2);
+  border-radius: 6px;
+  background: #121d18;
+  cursor: pointer;
+}
+
+/* 模拟客户端服务器列表：字体与配色尽量贴近游戏内排版 */
+.mc-list {
+  border: 1px solid #000;
+  border-radius: 3px;
+  background: #000;
+  padding: 2px;
+}
+.mc-entry {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 6px;
+  background: #202020;
+  border: 1px solid #000;
+  min-height: 44px;
+}
+.mc-icon-ph {
+  width: 64px; height: 64px;
+  flex: 0 0 64px;
+  image-rendering: pixelated;
+  background:
+    repeating-linear-gradient(90deg, rgba(0, 0, 0, .12) 0 2px, transparent 2px 8px),
+    repeating-linear-gradient(0deg, rgba(0, 0, 0, .12) 0 2px, transparent 2px 8px),
+    linear-gradient(180deg, #6fbe48 0 30%, #8a6a3c 30% 100%);
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .45);
+}
+.mc-info { min-width: 0; flex: 1; }
+.mc-top { display: flex; align-items: baseline; gap: 6px; }
+.mc-title {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: #fff;
+  text-shadow: 1px 1px 0 rgba(0, 0, 0, .7);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.mc-count {
+  margin-left: auto;
+  font-size: 11px;
+  color: #a0a0a0;
+  white-space: nowrap;
+}
+.mc-count b { color: #55ff55; font-weight: 600; }
+.mc-motd {
+  font-family: var(--mono);
+  font-size: 12.2px;
+  line-height: 1.45;
+  letter-spacing: .3px;
+  min-height: 17px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-shadow: 1.5px 1.5px 0 rgba(0, 0, 0, .65);
+}
+.mc-signal { display: flex; align-items: flex-end; gap: 1px; height: 12px; flex: 0 0 auto; }
+.mc-signal i { width: 2px; background: #55ff55; border-radius: 1px; }
+.mc-signal i:nth-child(1) { height: 3px; }
+.mc-signal i:nth-child(2) { height: 5px; }
+.mc-signal i:nth-child(3) { height: 7px; }
+.mc-signal i:nth-child(4) { height: 9px; }
+.mc-signal i:nth-child(5) { height: 11px; opacity: .28; }
+
+/* ============ 服务器图标 ============ */
+.icon-file {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 11px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: #101b15;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.icon-stage {
+  display: flex;
+  gap: 26px;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  padding: 18px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background:
+    repeating-conic-gradient(#0c1410 0% 25%, #111b16 0% 50%) 50% / 16px 16px;
+}
+.icon-cell { display: flex; flex-direction: column; align-items: center; gap: 8px; }
+.icon-frame {
+  width: 128px; height: 128px;
+  display: grid; place-items: center;
+  border: 1px solid #2a3d33;
+  border-radius: 4px;
+  background: #000;
+  overflow: hidden;
+}
+.icon-frame canvas { width: 128px; height: 128px; image-rendering: pixelated; }
+.icon-frame.list { width: 64px; height: 64px; border-radius: 3px; }
+.icon-frame.list canvas { width: 64px; height: 64px; }
+.icon-checks { display: flex; flex-direction: column; gap: 7px; }
+.icon-check {
+  display: flex; align-items: flex-start; gap: 8px;
+  font-size: 12.2px; color: #b9d0c2; line-height: 1.55;
+}
+.ic-dot {
+  flex: 0 0 7px; width: 7px; height: 7px; border-radius: 50%;
+  margin-top: 6px; background: var(--dim);
+}
+.icon-check.ok .ic-dot { background: var(--green); }
+.icon-check.warn .ic-dot { background: var(--amber); }
+.icon-check.bad .ic-dot { background: var(--red); }
+.icon-check.warn { color: #f0d9a8; }
+.icon-check.bad { color: #f5b4b4; }
+
+/* ============ 分享弹窗 ============ */
+.share-link-row { display: flex; gap: 8px; }
+.share-link-row .input { flex: 1; font-size: 12px; }
+.share-meta { font-size: 11.5px; color: var(--dim); margin-top: 8px; line-height: 1.7; }
+.share-loading { font-size: 13px; color: var(--dim); padding: 14px 0 6px; }
+.share-error {
+  font-size: 12.5px;
+  color: #f5b4b4;
+  background: rgba(248, 113, 113, .08);
+  border: 1px solid rgba(248, 113, 113, .25);
+  border-radius: 9px;
+  padding: 10px 12px;
+}
+#shareReady[hidden], #shareLoading[hidden], .share-error[hidden] { display: none !important; }
+.fb-note { font-size: 11.3px; color: #6f877a; line-height: 1.7; margin: 12px 0 0; }
+
+@media (max-width: 560px) {
+  .motd-palette { grid-template-columns: repeat(8, 18px); gap: 4px; }
+  .motd-swatch { width: 18px; height: 18px; }
+  .motd-tool-row { align-items: flex-start; }
+  .motd-tool-label { padding-top: 4px; }
+  .icon-stage { gap: 18px; justify-content: center; padding: 14px; }
+  .icon-frame { width: 104px; height: 104px; }
+  .icon-frame canvas { width: 104px; height: 104px; }
+  .mc-motd { font-size: 11.6px; }
+  .mc-title { font-size: 12.5px; }
+  .share-link-row { flex-direction: column; }
+  .share-link-row .btn { width: 100%; }
+}
+
+/* properties 输出：优先在空格处折行，避免把 \u00A7 这种转义从中间劈开 */
+.motd-props {
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  word-break: normal;
+  line-height: 1.9;
+  font-size: 11.8px;
+}
+
+/* 未上传时只显示提示，避免两个黑方块让人以为坏了 */
+.icon-stage .icon-cell { display: none; }
+.icon-stage.has-icon .icon-cell { display: flex; }
+.icon-stage .icon-empty { color: var(--dim); font-size: 12.5px; line-height: 1.8; padding: 26px 6px; }
+.icon-stage.has-icon .icon-empty { display: none; }
+
+/* 矮屏桌面：12 项导航 + 分组标题会顶到底部。
+   这里让整个侧栏滚动（而不是只让 nav 内部滚动），
+   否则最后几项会被底部信息条挡住，又没有明显滚动提示。 */
+@media (min-width: 901px) and (max-height: 740px) {
+  .sidebar { overflow-y: auto; }
+  .nav { overflow: visible; }
+  .side-foot { margin-top: 14px; }
+  .brand { padding-bottom: 12px; }
+  .nav-item { padding: 7px 10px; }
+  .nav-group { padding: 11px 12px 4px; }
+  .side-tip { display: none; }
+}
