@@ -164,6 +164,8 @@ def cleanup(force: bool = False) -> int:
 
 def add(payload: dict[str, Any], ip: str = "") -> tuple[dict[str, Any], bool]:
     """写入一条反馈。返回 (记录, 是否新建)；校验失败抛 ValueError。"""
+    if isinstance(payload.get("content"), (list, dict)):
+        raise ValueError("内容格式不正确，请直接填写文字")
     ftype = str(payload.get("type") or "bug").strip().lower()
     if ftype not in TYPES:
         ftype = "other"

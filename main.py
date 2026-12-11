@@ -15,7 +15,9 @@ from urllib.parse import quote
 
 from fastapi import FastAPI, File, Form, Header, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
+from fastapi.routing import APIRoute
 from fastapi.staticfiles import StaticFiles
+from starlette.concurrency import run_in_threadpool
 
 import ai
 import analysis_store
@@ -245,19 +247,33 @@ async def guard(request: Request, call_next):
     return resp
 
 
+def _blocked_ip(value: str) -> bool:
+    """判断一个 IP 字面量是否属于内网 / 本机 / 保留段。"""
+    try:
+        ip = ipaddress.ip_address(str(value or "").split("%", 1)[0])
+    except ValueError:
+        return False
+    mapped = getattr(ip, "ipv4_mapped", None)  # ::ffff:127.0.0.1
+    if mapped is not None:
+        ip = mapped
+    return (
+        ip.is_private or ip.is_loopback or ip.is_link_local
+        or ip.is_reserved or ip.is_multicast or ip.is_unspecified
+    )
+
+
 def _is_private_host(host: str) -> bool:
+    host = str(host or "").strip()
+    # [::1] / [fd00::1] 这种带方括号的写法 getaddrinfo 不认，先剥掉再判断
+    if host.startswith("[") and host.endswith("]"):
+        host = host[1:-1]
+    if _blocked_ip(host):
+        return True
     try:
         infos = socket.getaddrinfo(host, None)
     except OSError:
         return False
-    for info in infos:
-        try:
-            ip = ipaddress.ip_address(info[4][0])
-        except ValueError:
-            continue
-        if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast:
-            return True
-    return False
+    return any(_blocked_ip(info[4][0]) for info in infos)
 
 SAMPLES = [
     {
@@ -404,7 +420,8 @@ async def analyze_logs(
         raise HTTPException(400, "请上传日志文件、粘贴日志内容，或选择一个示例")
 
     combined = "\n".join(chunks)
-    result = diagnostics.analyze(combined, filename=", ".join(names))
+    # 诊断是同步 CPU 活，放线程池跑，避免大日志把事件循环堵住、其他请求排队
+    result = await run_in_threadpool(diagnostics.analyze, combined, ", ".join(names))
     result["files"] = file_meta
     result["remembered"] = analysis_store.save(x_client_id or "", result) if x_client_id else False
     stats.log(
@@ -594,11 +611,21 @@ async def server_ping(request: Request, host: str = Form(...), port: int = Form(
 
 @app.post("/api/chat")
 async def chat(payload: dict[str, Any], request: Request) -> JSONResponse:
-    message = (payload.get("message") or "").strip()
+    raw_message = payload.get("message")
+    # 只接受字符串，避免前端传来数字/数组时在 .strip() 上抛 500
+    message = raw_message.strip() if isinstance(raw_message, str) else ""
     if not message:
         raise HTTPException(400, "消息不能为空")
-    history = payload.get("history") or []
+
+    # history / context 都可能被脚本传成别的类型，这里统一收口
+    raw_history = payload.get("history")
+    if isinstance(raw_history, list):
+        history = [turn for turn in raw_history[-20:] if isinstance(turn, dict)]
+    else:
+        history = []
     context = payload.get("context")
+    if not isinstance(context, dict):
+        context = None
 
     # 反复触发安全策略的来源，临时不给回答，减轻模型与审计压力
     ip = _client_ip(request)
@@ -628,7 +655,9 @@ async def chat(payload: dict[str, Any], request: Request) -> JSONResponse:
         strikes.append(now)
         _guard_strikes[ip] = strikes
         if len(_guard_strikes) > 2000:
-            for key in [k for k, v in _guard_strikes.items() if not v][:500]:
+            # 按最近一次被拦时间淘汰最旧的一半，空列表的 key 也一并清掉
+            oldest = sorted(_guard_strikes.items(), key=lambda kv: kv[1][-1] if kv[1] else 0)[:1000]
+            for key, _ in oldest:
                 _guard_strikes.pop(key, None)
 
     # 统计只留分类和 24 字摘要；被拦下的内容不进统计（审计日志里已有）
@@ -721,7 +750,13 @@ def favicon() -> Response:
     url = siteinfo.load_site().get("favicon") or ""
     path = siteinfo.asset_file(url)
     if path and os.path.isfile(path):
-        return FileResponse(path, media_type=siteinfo.asset_media_type(url), headers={"Cache-Control": "no-cache"})
+        return FileResponse(
+            path,
+            media_type=siteinfo.asset_media_type(url),
+            # 后台允许上传 SVG，直接访问时按文档渲染会执行其中脚本，
+            # 与 /site-assets/ 保持一致，加 sandbox 掐掉脚本能力
+            headers={"Cache-Control": "no-cache", "Content-Security-Policy": "default-src 'none'; sandbox"},
+        )
     return Response(content=siteinfo.DEFAULT_FAVICON_SVG, media_type="image/svg+xml", headers={"Cache-Control": "no-cache"})
 
 
@@ -774,7 +809,7 @@ async def config_check(
         payload[(paste_name or "").strip() or "server.properties"] = paste
     if not payload:
         raise HTTPException(400, "请先上传配置文件或粘贴内容")
-    res = configcheck.check(payload)
+    res = await run_in_threadpool(configcheck.check, payload)
     stats.log(
         "cfg",
         request.headers.get("x-client-id", ""),
@@ -860,7 +895,14 @@ async def login(request: Request, payload: dict[str, Any]) -> Response:
     ip = _client_ip(request)
     now = time.time()
     fails = [t for t in _login_fails.get(ip, []) if now - t < _LOGIN_WINDOW]
-    _login_fails[ip] = fails
+    if fails:
+        _login_fails[ip] = fails
+    else:
+        _login_fails.pop(ip, None)
+    # 大量来源轮流试密码时，表会无限膨胀，按插入顺序淘汰最旧的一半
+    if len(_login_fails) > 2000:
+        for key in list(_login_fails)[:1000]:
+            _login_fails.pop(key, None)
     if len(fails) >= _LOGIN_MAX_FAILS:
         wait = max(30, int(_LOGIN_WINDOW - (now - fails[0])))
         raise HTTPException(429, f"密码错误次数过多，请 {wait} 秒后再试")
@@ -901,6 +943,12 @@ def index() -> FileResponse:
 
 
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+
+# FastAPI 默认不给 GET 路由注册 HEAD，监控探活与部分 CDN 预检会拿到 405。
+# 这里统一补上：HEAD 走同一个处理函数，响应体由 ASGI 服务器丢弃。
+for _route in app.routes:
+    if isinstance(_route, APIRoute) and "GET" in (_route.methods or set()):
+        _route.methods.add("HEAD")
 
 
 if __name__ == "__main__":

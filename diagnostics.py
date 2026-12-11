@@ -19,6 +19,12 @@ SEVERITY_META = {
 
 SEVERITY_ORDER = ["critical", "high", "medium", "low", "info"]
 
+# 单行最多保留多少字符、整份日志最多分析多少行。
+# 目的是拦住「一整份 12MB JSON 粘进来」这种输入：规则是逐行跑正则的，
+# 一行几百 MB 会把单核占满，而真实日志行不会超过几千字符。
+MAX_LINE_CHARS = 4000
+MAX_LINES = 200_000
+
 
 def R(*patterns: str) -> list[re.Pattern]:
     return [re.compile(p, re.IGNORECASE) for p in patterns]
@@ -1220,8 +1226,14 @@ def _build_report(a: dict[str, Any]) -> str:
 def analyze(text: str, filename: str = "latest.log") -> dict[str, Any]:
     text = text.replace("\r\n", "\n").replace("\r", "\n")
     raw_lines = text.split("\n")
-    lines = [l for l in raw_lines]
+    # 单行过长（比如把整份 JSON 粘进来）会让 50+ 条规则逐条跑大字符串，
+    # 5MB 单行能跑到 6 秒以上并阻塞事件循环。日志行不可能这么长，
+    # 截断到 4000 字对规则匹配没有影响。
+    lines = [l[:MAX_LINE_CHARS] for l in raw_lines[:MAX_LINES]]
     n = len(lines)
+    # 后面还有几处全文正则（掉刻事件、上下线玩家、服务端信息），
+    # 统一跑在截断后的文本上，超长单行就不会把整条链路拖慢
+    scan_text = "\n".join(lines)
 
     issues: list[dict[str, Any]] = []
     for rule in RULES:
@@ -1296,13 +1308,13 @@ def analyze(text: str, filename: str = "latest.log") -> dict[str, Any]:
             warns += 1
 
     tick_events = []
-    for m in re.finditer(r"Running (\d+)ms or (\d+) ticks behind", text):
+    for m in re.finditer(r"Running (\d+)ms or (\d+) ticks behind", scan_text):
         tick_events.append({"ms": int(m.group(1)), "ticks": int(m.group(2))})
-    for m in re.finditer(r"A single server tick took ([\d.]+) seconds", text):
+    for m in re.finditer(r"A single server tick took ([\d.]+) seconds", scan_text):
         tick_events.append({"ms": int(float(m.group(1)) * 1000), "ticks": 0})
 
-    joined = re.findall(r"([A-Za-z0-9_]{1,16}) joined the game", text)
-    left = re.findall(r"([A-Za-z0-9_]{1,16}) left the game", text)
+    joined = re.findall(r"([A-Za-z0-9_]{1,16}) joined the game", scan_text)
+    left = re.findall(r"([A-Za-z0-9_]{1,16}) left the game", scan_text)
 
     timeline = []
     for idx, line in enumerate(lines):
@@ -1325,8 +1337,8 @@ def analyze(text: str, filename: str = "latest.log") -> dict[str, Any]:
         timeline.append({"time": time_str, "level": lvl, "text": _short(body, 200), "line": idx + 1})
     timeline = timeline[-80:]
 
-    server = _extract_server_info(text)
-    fmt_key, fmt_label, fmt_hits = _detect_format(text)
+    server = _extract_server_info(scan_text)
+    fmt_key, fmt_label, fmt_hits = _detect_format(scan_text)
 
     top = issues[0] if issues else None
     if top:

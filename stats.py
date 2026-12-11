@@ -159,15 +159,18 @@ def log(event: str, client: str = "", ua: str = "", extra: dict[str, Any] | None
 def pageview(client: str = "", ua: str = "", view: str = "", width: int = 0, ref: str = "") -> bool:
     """页面访问。同一个浏览器 20 秒内重复上报只算一次（防刷新连击 / 双触发）。"""
     key = _cid(client)
+    # 没有浏览器标识的请求无法去重，直接不计，避免被脚本反复刷高访问量
+    if not key:
+        return False
     now = time.time()
-    if key:
-        last = _pv_seen.get(key, 0.0)
-        if now - last < 20:
-            return False
-        _pv_seen[key] = now
-        if len(_pv_seen) > 5000:
-            for k in [k for k, t in _pv_seen.items() if now - t > 3600][:2000]:
-                _pv_seen.pop(k, None)
+    last = _pv_seen.get(key, 0.0)
+    if now - last < 20:
+        return False
+    _pv_seen[key] = now
+    if len(_pv_seen) > 5000:
+        # 只按时间淘汰最旧的一半，保证表大小有上限（攻击者可用随机 cid 撑大）
+        for k, _ in sorted(_pv_seen.items(), key=lambda kv: kv[1])[: len(_pv_seen) - 2500]:
+            _pv_seen.pop(k, None)
     return log("pv", client, ua, {"v": view, "w": width, "r": ref})
 
 
