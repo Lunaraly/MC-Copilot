@@ -28,7 +28,7 @@
 ## 快速开始
 
 ```bash
-cd mc-copilot
+cd MC-Copilot
 bash run.sh                 # 自动建 venv、装依赖、监听 0.0.0.0:8000
 # 或
 python3 -m pip install -r requirements.txt
@@ -42,7 +42,7 @@ python3 -m uvicorn main:app --host 0.0.0.0 --port 8000
 ```bash
 sudo bash deploy/install.sh          # 非破坏式安装到 /opt/mc-copilot，注册 systemd
 sudo cp deploy/nginx.conf.example /etc/nginx/conf.d/mc-copilot.conf
-sudo vim /etc/nginx/conf.d/mc-copilot.conf   # 改域名，建议加 auth_basic
+sudo vim /etc/nginx/conf.d/mc-copilot.conf   # 改域名与证书路径
 sudo nginx -t && sudo systemctl reload nginx
 ```
 
@@ -50,7 +50,7 @@ Docker：
 
 ```bash
 docker build -t mc-copilot .
-docker run -d --name mc-copilot -p 8000:8000 -v $PWD/data:/app/data --restart unless-stopped mc-copilot
+docker run -d --name mc-copilot -p 127.0.0.1:8000:8000 -v $PWD/data:/app/data --restart unless-stopped mc-copilot
 ```
 
 > 安装脚本只新增文件，不删除、不覆盖任何已有程序。若要把一台机器恢复为干净状态，请使用云厂商控制台的「重装系统」，不要在运行中的机器上手工批量删除。
@@ -202,10 +202,10 @@ AI 对话默认只回答《我的世界》相关问题，判定分三层，全�
 - 访客提交的**意见反馈**存在 `data/feedback.json`（600），含脱敏 IP、页面、屏幕尺寸与可选联系方式；默认保留 90 天、最多 500 条，可在后台删除或清空。
 - **安全审计**只记录被拦截的对话，不保存正常问答；`data/audit/*.jsonl` 权限 600，IP 脱敏，危险类命中词打码，默认 30 天自动删除。
 - **访问统计**不存 IP、不存完整提问：访客标识取浏览器随机串的 SHA-256 前 10 位（不可逆），终端与浏览器只留归类结果，热门提问最多 24 字；`data/stats/*.jsonl` 权限 600，默认 180 天自动删除，后台可一键清空。
-- 日志可能包含玩家 IP、聊天内容与 UUID，公开部署时请加访问控制（HTTP Basic Auth / IP 白名单 / VPN）。
+- 日志可能包含玩家 IP、聊天内容与 UUID，公开部署时请设置强后台密码，必要时再加 IP 白名单或放在内网。
 - 探测功能只做只读握手，不登录、不执行任何命令。
 - 建议用独立低权限用户运行，不要把 8000 端口直接暴露公网。
-- 公网部署请设置 `APP_PASSWORD`，或只允许自己的 IP 访问；默认已限制内网探测与请求频率。
+- 公网部署请在 `/etc/mc-copilot.env` 里设 `APP_PASSWORD`，登录后立即改成自己的密码；默认已限制内网探测与请求频率。
 
 ## 已知边界
 
