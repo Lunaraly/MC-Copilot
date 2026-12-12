@@ -51,47 +51,54 @@
 .adm-chip b.ok { color:var(--ok); }
 
 /* ============ 折叠菜单 ============ */
-.acc { display:flex; flex-direction:column; gap:8px; }
-
-.acc-item {
-  background:linear-gradient(180deg, var(--surface), var(--surface));
+/* HyperOS 设置页做法：七个分组收进一个白色容器，组间只留一条细分割线 */
+.acc {
+  display:flex; flex-direction:column;
+  background:var(--surface);
   border:1px solid var(--line);
-  border-radius:13px;
-  transition:border-color .18s, background .18s;
+  border-radius:var(--radius);
+  box-shadow:var(--sh-1);
+  overflow:hidden;
 }
-.acc-item:hover { border-color:var(--line-2); }
-.acc-item.open {
-  border-color:rgba(var(--ok-rgb), 0.26);
-  background:linear-gradient(180deg, var(--surface), var(--surface));
+
+.acc-item { position:relative; }
+/* 分割线从文字起点开始，不通栏，和系统设置页一致 */
+.acc-item + .acc-item > .acc-head::before {
+  content:""; position:absolute; left:70px; right:0; top:0; height:1px;
+  background:var(--line);
 }
-.acc-item.is-dirty { border-color:rgba(var(--warn-rgb), 0.34); }
 
 .acc-head {
   position:relative;
-  display:flex; align-items:center; gap:11px;
-  width:100%; margin:0; padding:13px 14px;
-  background:none; border:0; border-radius:13px;
+  display:flex; align-items:center; gap:14px;
+  width:100%; margin:0; padding:15px 18px; min-height:64px;
+  background:none; border:0; border-radius:0;
   font-family:inherit; color:inherit; text-align:left; cursor:pointer;
   -webkit-tap-highlight-color:transparent;
+  transition:background .2s var(--ease);
 }
-.acc-head:focus-visible { outline:2px solid rgba(var(--ok-rgb), 0.5); outline-offset:2px; }
+.acc-head:hover { background:var(--surface-2); }
+.acc-item.open > .acc-head { background:var(--accent-soft); }
+.acc-head:focus-visible { outline:2px solid rgba(var(--accent-rgb), .55); outline-offset:-2px; }
 
+/* 图标：收起是浅灰块，展开变实心品牌蓝，一眼能看出当前在哪一组 */
 .acc-ico {
-  width:34px; height:34px; flex:0 0 34px; border-radius:10px;
+  width:38px; height:38px; flex:0 0 38px; border-radius:12px;
   display:grid; place-items:center;
-  background:var(--code-bg); border:1px solid var(--line); color:var(--muted);
-  transition:color .18s, border-color .18s, background .18s;
+  background:var(--surface-2); border:1px solid var(--hairline); color:var(--muted);
+  transition:color .22s var(--ease), background .22s var(--ease),
+             border-color .22s var(--ease), box-shadow .22s var(--ease);
 }
-.acc-ico svg { width:17px; height:17px; }
+.acc-ico svg { width:18px; height:18px; }
 .acc-item.open .acc-ico {
-  color:var(--ok); border-color:rgba(var(--ok-rgb), 0.3);
-  background:rgba(var(--ok-rgb), 0.07);
+  color:#fff; background:var(--accent); border-color:transparent;
+  box-shadow:0 4px 12px rgba(var(--accent-rgb), .32);
 }
 
-.acc-txt { display:flex; flex-direction:column; gap:2px; flex:1 1 auto; min-width:0; }
-.acc-txt b { font-size:13.2px; font-weight:640; letter-spacing:.1px; }
+.acc-txt { display:flex; flex-direction:column; gap:3px; flex:1 1 auto; min-width:0; }
+.acc-txt b { font-size:14px; font-weight:620; letter-spacing:.1px; }
 .acc-txt em {
-  font-style:normal; font-size:11.4px; color:var(--dim); line-height:1.5;
+  font-style:normal; font-size:11.8px; color:var(--dim); line-height:1.5;
   overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
 }
 /* 有未保存修改时，标题后挂一个小圆点，收起状态也能看见 */
@@ -101,31 +108,38 @@
   box-shadow:0 0 0 3px rgba(var(--warn-rgb), 0.12);
 }
 
-.acc-side { display:flex; align-items:center; gap:8px; flex:0 0 auto; }
+.acc-side { display:flex; align-items:center; gap:10px; flex:0 0 auto; }
+/* 状态胶囊：去掉描边感，只用底色区分 */
 .acc-meta {
-  font-size:10.8px; line-height:1.5; padding:2px 8px 3px; border-radius:999px;
-  border:1px solid var(--line); background:var(--code-bg); color:var(--dim);
-  white-space:nowrap; max-width:128px; overflow:hidden; text-overflow:ellipsis;
+  font-size:11px; line-height:1.5; padding:3px 9px 4px; border-radius:999px;
+  border:0; background:var(--surface-2); color:var(--muted);
+  white-space:nowrap; max-width:132px; overflow:hidden; text-overflow:ellipsis;
 }
-.acc-meta.on { color:var(--ok); border-color:rgba(var(--ok-rgb), 0.32); background:rgba(var(--ok-rgb), 0.08); }
-.acc-meta.hot { color:var(--warn); border-color:rgba(var(--warn-rgb), 0.32); background:rgba(var(--warn-rgb), 0.08); }
-.acc-chev { width:16px; height:16px; flex:0 0 16px; color:var(--dim); transition:transform .24s, color .18s; }
-.acc-item.open .acc-chev { transform:rotate(180deg); color:var(--ok); }
+.acc-meta.on { color:var(--accent); background:var(--accent-soft); }
+.acc-meta.hot { color:var(--warn); background:rgba(var(--warn-rgb), 0.12); }
+
+/* 箭头做成圆形按钮，比裸图标更像可点的控件 */
+.acc-chev {
+  width:28px; height:28px; flex:0 0 28px; padding:6px; box-sizing:border-box;
+  border-radius:50%; background:var(--surface-2); color:var(--dim);
+  transition:transform .3s var(--ease), color .2s, background .2s;
+}
+.acc-item.open .acc-chev { transform:rotate(180deg); color:var(--accent); background:var(--surface); }
 
 /* 展开动画：0fr → 1fr，无需 JS 量高度 */
 .acc-body {
   display:grid; grid-template-rows:0fr;
-  transition:grid-template-rows .28s cubic-bezier(.2, .7, .3, 1);
+  transition:grid-template-rows .32s var(--ease);
 }
 .acc-item.open .acc-body { grid-template-rows:1fr; }
 .acc-inner { overflow:hidden; min-height:0; }
 .acc-pad {
-  padding:14px 14px 16px;
-  border-top:1px dashed var(--line);
-  opacity:0; transform:translateY(-3px);
-  transition:opacity .18s ease, transform .18s ease;
+  padding:18px 20px 22px;
+  border-top:1px solid var(--line);
+  opacity:0; transform:translateY(-4px);
+  transition:opacity .2s ease, transform .24s var(--ease);
 }
-.acc-item.open .acc-pad { opacity:1; transform:none; transition-delay:.07s; }
+.acc-item.open .acc-pad { opacity:1; transform:none; transition-delay:.06s; }
 
 /* ============ 面板内部 ============ */
 .pane-note {
@@ -160,7 +174,7 @@
 }
 .pane-details summary::after { content:"展开"; margin-left:auto; font-size:10.6px; color:var(--dim); }
 .pane-details[open] summary::after { content:"收起"; }
-.pane-details[open] summary::before { background:var(--ok); }
+.pane-details[open] summary::before { background:var(--accent); }
 .pane-details .quiet-list { margin-top:11px; }
 
 /* ---- 表单节奏 ---- */
@@ -214,7 +228,7 @@
   font-size:11.2px; color:var(--dim);
 }
 .admin-foot a { color:var(--dim); text-decoration:none; }
-.admin-foot a:hover { color:var(--ok); }
+.admin-foot a:hover { color:var(--accent); }
 
 /* ============ 品牌预览与图片上传 ============ */
 .brand-preview-box {
@@ -571,14 +585,19 @@
   .adm-chip i { font-size:9.8px; }
   .adm-chip b { max-width:116px; }
 
-  .acc { gap:7px; }
-  .acc-head { padding:12px 12px; gap:10px; min-height:56px; border-radius:12px; }
-  .acc-ico { width:32px; height:32px; flex-basis:32px; border-radius:9px; }
-  .acc-ico svg { width:16px; height:16px; }
-  .acc-txt b { font-size:13px; }
-  .acc-txt em { font-size:11px; }
-  .acc-meta { max-width:78px; font-size:10.2px; padding:2px 7px 3px; }
-  .acc-pad { padding:13px 12px 15px; }
+  .acc-head { padding:14px 14px; gap:12px; min-height:58px; }
+  .acc-item + .acc-item > .acc-head::before { left:60px; }
+  .acc-txt em {
+    white-space:normal; display:-webkit-box; -webkit-box-orient:vertical;
+    -webkit-line-clamp:2; line-height:1.45;
+  }
+  .acc-ico { width:34px; height:34px; flex-basis:34px; border-radius:11px; }
+  .acc-ico svg { width:17px; height:17px; }
+  .acc-txt b { font-size:13.6px; }
+  .acc-txt em { font-size:11.2px; }
+  .acc-meta { max-width:80px; font-size:10.4px; padding:2px 7px 3px; }
+  .acc-chev { width:26px; height:26px; flex-basis:26px; padding:5px; }
+  .acc-pad { padding:14px 14px 18px; }
 
   .pane-note { font-size:11.4px; margin-bottom:13px; }
   .input { font-size:16px; height:44px; }
@@ -635,7 +654,7 @@
 @media (max-width: 380px) {
   /* 隐藏副标题，把位置让给右侧状态（待处理条数这类信息不能省） */
   .acc-txt em { display:none; }
-  .acc-meta { max-width:76px; font-size:9.9px; padding:1px 6px 2px; }
+  .acc-meta { max-width:76px; font-size:9.9px; padding:2px 6px 3px; }
   .adm-chip b { max-width:96px; }
   .st-bar { grid-template-columns:60px minmax(0, 1fr) 26px; gap:6px; }
   .st-kpis .au-kpi em { font-size:9.3px; }
@@ -650,7 +669,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .acc-body, .acc-pad, .acc-chev { transition:none; }
+  .acc-body, .acc-pad, .acc-chev, .acc-head, .acc-ico { transition:none; }
 }
 
 /* 横屏矮屏（手机横过来）：压缩顶部，首屏就能看到菜单 */

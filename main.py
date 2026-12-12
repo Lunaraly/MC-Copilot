@@ -56,7 +56,7 @@ async def _lifespan(_app: FastAPI):
 
 app = FastAPI(
     title="MC Copilot",
-    version="1.6.0",
+    version="1.6.1",
     docs_url="/api/docs",
     redoc_url=None,
     lifespan=_lifespan,
