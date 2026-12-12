@@ -606,39 +606,125 @@ sudo systemctl restart mc-copilot
 
 ## 10. 备份、迁移与数据清理
 
-### 10.1 备份
+### 10.1 自动备份
 
-需要备份的只有 `/opt/mc-copilot/data/`，其余都能从仓库重建。
+安装脚本已经装好每日备份，不需要自己写 cron：
+
+| 项目 | 值 |
+| --- | --- |
+| 执行时间 | 每天 03:20（随机延迟最多 10 分钟） |
+| 备份内容 | `/opt/mc-copilot/data/` + `/etc/mc-copilot.env` |
+| 存放位置 | `/var/backups/mc-copilot/` |
+| 保留份数 | 最近 7 份，自动删旧的 |
+| 文件权限 | `600`，目录 `700`，仅 root 可读 |
 
 ```bash
-sudo tar czf /root/mc-copilot-data-$(date +%F).tar.gz -C /opt/mc-copilot data
+# 看下次什么时候跑
+systemctl list-timers mc-copilot-backup.timer
+
+# 立即备份一次
+sudo systemctl start mc-copilot-backup.service
+
+# 看备份日志（成功会打印体积、份数与磁盘占用）
+sudo journalctl -u mc-copilot-backup.service -n 20 --no-pager
+
+# 看有哪些备份
+sudo ls -lh /var/backups/mc-copilot/
 ```
 
-放进 crontab 每天一次，保留 14 天：
+退出码含义：`0` 成功，`1` 打包失败，`2` 备份成功但根分区超过 85%。`systemctl --failed` 能看到，方便接监控。
+
+调整保留份数或目录，改 unit 里的环境变量：
+
+```bash
+sudo systemctl edit mc-copilot-backup.service
+```
+
+```ini
+[Service]
+Environment=KEEP=14
+Environment=BACKUP_DIR=/mnt/data/mc-copilot-backups
+```
+
+> 备份文件里有后台密码、AI Key 和玩家相关数据，**不要放到网站目录或公开网盘**。
+
+### 10.2 备份到站外（强烈建议）
+
+同机备份只能防误删，防不了机器挂掉或磁盘损坏。两种做法选一个。
+
+**推到另一台机器**（有第二台 VPS 时最省事）：
+
+```bash
+sudo ssh-keygen -t ed25519 -N '' -f /root/.ssh/backup_key
+sudo ssh-copy-id -i /root/.ssh/backup_key.pub user@backup-host
+sudo crontab -e
+```
 
 ```cron
-0 4 * * * root tar czf /root/backup/mc-copilot-data-$(date +\%F).tar.gz -C /opt/mc-copilot data && find /root/backup -name 'mc-copilot-data-*.tar.gz' -mtime +14 -delete
+30 4 * * * rsync -az --delete -e "ssh -i /root/.ssh/backup_key" /var/backups/mc-copilot/ user@backup-host:/backups/mc-copilot/
 ```
 
-备份文件本身含 AI Key 与密码哈希，权限收紧：
+**传到对象存储**（腾讯云 COS / 阿里云 OSS / Cloudflare R2），以 rclone 为例：
 
 ```bash
-sudo chmod 600 /root/backup/*.tar.gz
+curl https://rclone.org/install.sh | sudo bash
+sudo rclone config          # 添加 remote，名字设为 cos
+sudo crontab -e
 ```
 
-### 10.2 恢复 / 迁移
+```cron
+30 4 * * * rclone sync /var/backups/mc-copilot cos:my-bucket/mc-copilot --max-age 30d
+```
+
+### 10.3 恢复 / 迁移
 
 ```bash
 sudo systemctl stop mc-copilot
-sudo tar xzf mc-copilot-data-2026-12-12.tar.gz -C /opt/mc-copilot
+sudo tar xzf /var/backups/mc-copilot/data-20261212-032015.tar.gz -C /opt/mc-copilot
 sudo chown -R mc-copilot:mc-copilot /opt/mc-copilot/data
 sudo chmod 700 /opt/mc-copilot/data
 sudo systemctl start mc-copilot
 ```
 
-换机器：新机器按第 3 章装好 → 停服务 → 覆盖 `data/` → 改权限 → 起服务 → 改域名解析。`.session_secret` 一起带过去，旧登录状态才不会全部失效。
+配置一起恢复：
 
-### 10.3 数据会自动清理
+```bash
+sudo tar xzf /var/backups/mc-copilot/etc-20261212-032015.tar.gz -C /etc
+sudo chmod 600 /etc/mc-copilot.env
+sudo systemctl restart mc-copilot
+```
+
+换机器：新机器按第 3 章装好 → 停服务 → 覆盖 `data/` 与 `/etc/mc-copilot.env` → 改权限 → 起服务 → 改域名解析。`.session_secret` 一起带过去，旧登录状态才不会全部失效。
+
+### 10.4 可用性监控
+
+站点提供一个极简探针，不返回版本号、不查数据库、禁止缓存：
+
+```bash
+curl -i https://你的域名/healthz
+# HTTP/1.1 200 OK
+# content-type: text/plain; charset=utf-8
+# cache-control: no-store
+# ok
+```
+
+接外部监控（UptimeRobot 免费版够用）：
+
+1. 注册后 Add New Monitor，类型选 **HTTP(s)**。
+2. URL 填 `https://你的域名/healthz`，间隔 5 分钟。
+3. 勾选 **Alert Contacts**，填邮箱或钉钉/企业微信 Webhook。
+4. 高级设置里把「关键词」设为 `ok`，这样返回 200 但内容异常也能报警。
+
+> 不要监控 `/`。首页走模板渲染，探针失败率会高于真实可用性，只监控 `/healthz` 即可。
+
+本机也可以顺手检查：
+
+```bash
+systemctl is-active mc-copilot mc-copilot-backup.timer nginx
+systemctl --failed
+```
+
+### 10.5 数据会自动清理
 
 写入时就地淘汰，不需要手工删文件：
 
@@ -652,7 +738,7 @@ sudo systemctl start mc-copilot
 
 服务启动时会整体扫一遍过期文件，运行中也会顺手清理。
 
-### 10.4 data 目录里有什么
+### 10.6 data 目录里有什么
 
 | 文件 | 内容 | 丢了会怎样 |
 | --- | --- | --- |
@@ -795,10 +881,22 @@ sudo systemctl restart mc-copilot
 ### 12.8 磁盘占用变大
 
 ```bash
-sudo du -sh /opt/mc-copilot/data/*
+df -h /
+sudo journalctl --disk-usage
+sudo du -sh /opt/mc-copilot/data/* /var/backups/mc-copilot 2>/dev/null
 ```
 
-正常情况下 `audit/` 与 `stats/` 每天几十 KB。异常增长通常是有人在刷接口，看后台「内容安全审计」的拦截量与来源，必要时调低 `RATE_LIMIT_PER_MIN`。
+按占用从大到小排查：
+
+| 位置 | 正常范围 | 涨了怎么办 |
+| --- | --- | --- |
+| `/var/log/journal` | 安装后已限制在 500MB 内 | `sudo journalctl --vacuum-size=200M` |
+| `/var/backups/mc-copilot` | 7 份 × 数据体积 | 调小 `KEEP`，或把 `BACKUP_DIR` 换到大盘 |
+| `data/audit` `data/stats` | 每天几十 KB | 有人在刷接口，看后台审计的拦截量与来源，调低 `RATE_LIMIT_PER_MIN` |
+| `data/shares` | 每份几 KB，上限 1000 | 正常，7 天自动过期 |
+| `/var/log/nginx` | logrotate 保留 14 天 | 确认 `logrotate.timer` 在跑 |
+
+如果 `journalctl --disk-usage` 仍然远大于 500MB，说明配置没被读到，检查 `/etc/systemd/journald.conf.d/mc-copilot.conf` 是否存在、然后 `sudo systemctl restart systemd-journald`。
 
 ---
 

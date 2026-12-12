@@ -56,7 +56,7 @@ async def _lifespan(_app: FastAPI):
 
 app = FastAPI(
     title="MC Copilot",
-    version="1.5.0",
+    version="1.5.1",
     docs_url="/api/docs",
     redoc_url=None,
     lifespan=_lifespan,
@@ -365,6 +365,16 @@ COMMANDS: list[dict[str, Any]] = [
 @app.get("/api/health")
 def health() -> dict[str, Any]:
     return {"ok": True, "service": "mc-copilot", "version": app.version}
+
+
+@app.get("/healthz")
+def healthz() -> Response:
+    """外部 uptime 监控专用：纯文本、不返回版本与内部信息、禁止缓存。
+
+    和 /api/health 分开，是为了让监控平台不必解析 JSON，
+    也不会因为以后给 /api/health 加字段而误判。
+    """
+    return Response("ok", media_type="text/plain", headers={"Cache-Control": "no-store"})
 
 
 @app.get("/api/samples")

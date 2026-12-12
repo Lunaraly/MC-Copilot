@@ -1,0 +1,12 @@
+[Unit]
+Description=MC Copilot data backup
+Documentation=file:///opt/mc-copilot/DEPLOY.md
+
+[Service]
+Type=oneshot
+User=root
+ExecStart=/opt/mc-copilot/deploy/backup.sh
+# 备份是纯磁盘 IO，给低一点的调度优先级，避免和诊断请求抢
+Nice=10
+IOSchedulingClass=best-effort
+IOSchedulingPriority=7

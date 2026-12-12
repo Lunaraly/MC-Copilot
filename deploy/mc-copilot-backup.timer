@@ -1,0 +1,12 @@
+[Unit]
+Description=Run MC Copilot backup daily
+
+[Timer]
+# 凌晨 3:20，随机延迟最多 10 分钟，避开整点任务扎堆
+OnCalendar=*-*-* 03:20:00
+RandomizedDelaySec=600
+Persistent=true
+Unit=mc-copilot-backup.service
+
+[Install]
+WantedBy=timers.target

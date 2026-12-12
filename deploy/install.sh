@@ -22,7 +22,8 @@ mkdir -p "$APP_DIR"
 for f in "$SRC_DIR"/*.py "$SRC_DIR"/requirements.txt "$SRC_DIR"/run.sh; do
   cp "$f" "$APP_DIR"/
 done
-cp -r "$SRC_DIR"/static "$SRC_DIR"/samples "$APP_DIR"/
+cp -r "$SRC_DIR"/static "$SRC_DIR"/samples "$SRC_DIR"/deploy "$APP_DIR"/
+chmod +x "$APP_DIR"/deploy/*.sh
 mkdir -p "$APP_DIR/data"
 
 echo "==> 创建虚拟环境并安装依赖"
@@ -60,6 +61,22 @@ echo "==> 安装 systemd 服务"
 cp "$SRC_DIR/deploy/mc-copilot.service" /etc/systemd/system/mc-copilot.service
 systemctl daemon-reload
 systemctl enable --now mc-copilot
+
+echo "==> 安装每日自动备份（03:20，保留 7 份）"
+cp "$SRC_DIR/deploy/mc-copilot-backup.service" /etc/systemd/system/
+cp "$SRC_DIR/deploy/mc-copilot-backup.timer" /etc/systemd/system/
+systemctl daemon-reload
+systemctl enable --now mc-copilot-backup.timer
+
+echo "==> 限制 journal 占用（防止日志把磁盘写满）"
+mkdir -p /etc/systemd/journald.conf.d
+cat > /etc/systemd/journald.conf.d/mc-copilot.conf <<CONF
+[Journal]
+SystemMaxUse=500M
+SystemMaxFileSize=50M
+MaxRetentionSec=90day
+CONF
+systemctl restart systemd-journald
 
 echo
 echo "完成。服务已在 127.0.0.1:8000 启动。"

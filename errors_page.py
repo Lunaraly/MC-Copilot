@@ -13,6 +13,7 @@ import re
 from typing import Any
 
 import diagnostics
+import error_samples
 
 SEVERITY_LABEL = {"critical": "致命", "high": "严重", "medium": "中等", "low": "轻微", "info": "提示"}
 SEVERITY_COLOR = {
@@ -38,6 +39,66 @@ def _jsonld(obj: dict[str, Any]) -> str:
 
 def _esc(value: Any) -> str:
     return html.escape(str(value if value is not None else ""), quote=True)
+
+
+_MARK_MAX = 60  # 单次高亮最长字符数，防止某个贪婪正则把整行刷成黄色
+
+
+def _highlight(text: str, patterns: list[Any]) -> str:
+    """按规则正则给日志片段打高亮。
+
+    只处理命中区间，逐段转义，避免把日志里的尖括号当成标签；
+    区间重叠时合并，否则会嵌套出破碎的 <mark>。
+    """
+    out: list[str] = []
+    for line in text.split("\n"):
+        spans: list[tuple[int, int]] = []
+        for pat in patterns or []:
+            try:
+                for m in pat.finditer(line):
+                    if m.end() > m.start() and m.end() - m.start() <= _MARK_MAX:
+                        spans.append((m.start(), m.end()))
+            except (re.error, AttributeError):
+                continue
+        if not spans:
+            out.append(_esc(line))
+            continue
+        spans.sort()
+        merged: list[list[int]] = [list(spans[0])]
+        for start, end in spans[1:]:
+            if start <= merged[-1][1]:
+                merged[-1][1] = max(merged[-1][1], end)
+            else:
+                merged.append([start, end])
+        buf: list[str] = []
+        pos = 0
+        for start, end in merged:
+            buf.append(_esc(line[pos:start]))
+            buf.append(f"<mark>{_esc(line[start:end])}</mark>")
+            pos = end
+        buf.append(_esc(line[pos:]))
+        out.append("".join(buf))
+    return "\n".join(out)
+
+
+def _snip_preview(rule: dict[str, Any]) -> str:
+    """卡片上的一行片段：去掉时间戳与线程前缀，只留最容易认的那段。"""
+    snip = error_samples.get(rule.get("id") or "")
+    if not snip:
+        return ""
+    first = ""
+    for line in snip.split("\n"):
+        cleaned = re.sub(r"^\[[^\]]*\]\s*(\[[^\]]*\]\s*)*:?\s*", "", line).strip()
+        # 跳过纯分隔线和过短的行，它们认不出是哪条报错
+        if len(cleaned) < 16 or not re.search(r"[A-Za-z\u4e00-\u9fff]", cleaned):
+            continue
+        first = cleaned
+        break
+    if not first:
+        return ""
+    if len(first) > 56:
+        first = first[:56].rstrip() + "…"
+    return f'<code class="snip">{_esc(first)}</code>'
 
 
 def _rules() -> list[dict[str, Any]]:
@@ -97,6 +158,15 @@ h1{font-size:clamp(23px,4vw,32px);line-height:1.25;margin:0 0 10px;letter-spacin
 .block p{margin:0;color:#c9d8d0;font-size:14px}
 .steps{margin:0;padding-left:20px;color:#c9d8d0;font-size:14px}
 .steps li{margin:7px 0;padding-left:2px}
+.logblock{margin:10px 0 0;padding:14px 16px;background:#060d0a;border:1px solid var(--line);border-radius:10px;
+  font-family:var(--mono);font-size:12.2px;line-height:1.9;color:#b9d0c3;overflow-x:auto;tab-size:4;white-space:pre}
+.logblock mark{background:rgba(251,191,36,.16);color:#fbd38d;border-radius:3px;padding:1px 2px;
+  box-shadow:inset 0 -1px 0 rgba(251,191,36,.4)}
+.hint{margin:8px 0 0;font-size:12px;color:var(--dim)}
+.swipe{display:none}
+.card .snip{display:block;margin:0 0 8px;font-family:var(--mono);font-size:11.2px;color:#8fb8a3;
+  background:rgba(255,255,255,.025);border-left:2px solid rgba(74,222,128,.3);padding:4px 8px;
+  border-radius:0 5px 5px 0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .tags{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
 .tags span{font-size:11.5px;color:#a9c3b6;background:rgba(74,222,128,.07);border-radius:6px;padding:2px 8px}
 .cta{margin-top:26px;display:flex;gap:10px;flex-wrap:wrap}
@@ -113,6 +183,9 @@ h1{font-size:clamp(23px,4vw,32px);line-height:1.25;margin:0 0 10px;letter-spacin
   .detail{padding:20px 16px}
   .cards{grid-template-columns:1fr}
   .brand span{display:none}
+  /* 代码块保持原样横向滚动：换行会把 at 挤成孤行、丢掉堆栈层次 */
+  .logblock{font-size:11.6px;-webkit-overflow-scrolling:touch}
+  .swipe{display:inline}
 }
 """
 
@@ -149,6 +222,7 @@ def _card(rule: dict[str, Any]) -> str:
     return f"""<a class="card" href="/errors/{_esc(rule['id'])}">
   <div class="row"><span class="sev" style="color:{SEVERITY_COLOR.get(sev, '#8ea79b')}">{SEVERITY_LABEL.get(sev, '提示')}</span></div>
   <h3>{_esc(rule.get('title'))}</h3>
+  {_snip_preview(rule)}
   <p>{_esc(rule.get('cause'))}</p>
 </a>"""
 
@@ -222,6 +296,17 @@ def render_detail(rule: dict[str, Any], base_url: str) -> str:
     )
     related = "".join(_card(r) for r in _related(rule))
 
+    # 日志里的 tab 缩进在窄屏上会把 "at" 单独挤成一行，统一换成两个空格
+    snip = (error_samples.get(rule.get("id") or "") or "").replace("\t", "  ")
+    snip_html = ""
+    if snip:
+        snip_html = (
+            '<div class="block"><h2>日志原文</h2>'
+            f'<pre class="logblock">{_highlight(snip, rule.get("patterns") or [])}</pre>'
+            '<p class="hint">在日志里搜一下高亮的部分，能确认是不是这条报错。'
+            '<span class="swipe">手机上可左右滑动查看完整行。</span></p></div>'
+        )
+
     body = f"""
 <div class="top">
   <div class="brand"><i></i>MC Copilot <span>/ 报错速查</span></div>
@@ -234,6 +319,7 @@ def render_detail(rule: dict[str, Any], base_url: str) -> str:
     <span>{len(rule.get('solutions') or [])} 步修复</span>
   </div>
   <h1>{_esc(rule.get('title'))}</h1>
+  {snip_html}
   <div class="block"><h2>原因</h2><p>{_esc(rule.get('cause'))}</p></div>
   <div class="block"><h2>影响</h2><p>{_esc(rule.get('impact'))}</p></div>
   <div class="block"><h2>修复步骤</h2><ol class="steps">{steps}</ol></div>
