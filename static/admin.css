@@ -276,6 +276,8 @@
   font-size:var(--fs-xs); color:var(--dim);
 }
 .admin-foot a { color:var(--dim); text-decoration:none; }
+/* 行内链接：用内边距 + 负外边距把点击热区撑到 44px，不改变文字排版 */
+.admin-foot a { display:inline-block; padding:13px 6px; margin:-13px -6px; }
 .admin-foot a:hover { color:var(--accent); }
 
 /* ============ 面板内的次级块：统一用底色区分，不再套边框 ============ */
@@ -663,10 +665,10 @@
 
   .fb-toolbar { flex-direction:row; align-items:center; gap:7px; }
   .fb-tabs { flex:1 1 auto; width:auto; min-width:0; overflow-x:auto; }
-  .fb-tab { flex:1 1 0; min-width:0; min-height:40px; padding:6px 6px; }
-  .fb-toolbar .btn { min-height:40px; padding:0 12px; }
+  .fb-tab { flex:1 1 0; min-width:0; min-height:44px; padding:6px 6px; }
+  .fb-toolbar .btn { min-height:44px; padding:0 12px; }
   .pane-lead { gap:8px; }
-  .pane-lead .btn { min-height:36px; height:36px; padding:0 12px; }
+  .pane-lead .btn { min-height:44px; height:44px; padding:0 12px; }
   .fb-when { margin-left:0; }
   .fb-item-acts .btn { flex:1; min-height:44px; }
   .fb-item { padding:13px; }
@@ -676,7 +678,7 @@
   .st-lead { flex-direction:column; align-items:stretch; gap:9px; }
   .st-lead .st-tools { width:100%; justify-content:space-between; }
   .st-tabs { flex:1 1 auto; }
-  .st-tab { flex:1 1 0; min-height:40px; padding:6px 4px; }
+  .st-tab { flex:1 1 0; min-height:44px; padding:6px 4px; }
   .st-grid { grid-template-columns:minmax(0, 1fr); gap:10px; }
   .st-plot { height:120px; }
   .st-area { left:26px; right:26px; }

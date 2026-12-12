@@ -209,6 +209,10 @@ h1{font-size:clamp(23px,4vw,32px);line-height:1.25;margin:0 0 10px;letter-spacin
 [data-theme="dark"] .themebtn .i-moon{display:none}
 @media(max-width:560px){
   .wrap{padding:20px 14px 64px}
+  /* 触屏热区不小于 44px */
+  .back,.cats a{display:inline-flex;align-items:center;min-height:44px;padding:0 14px}
+  .foot a{display:inline-block;padding:13px 6px;margin:-13px -6px}
+  .btn{height:44px}
   .detail{padding:20px 16px;border-radius:18px}
   .cards{grid-template-columns:1fr}
   .brand span{display:none}

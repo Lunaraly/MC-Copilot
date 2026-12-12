@@ -394,6 +394,9 @@ pre .ln{color:var(--dim);user-select:none;display:inline-block;width:36px;text-i
 [data-theme="dark"] .themebtn .i-moon{display:none}
 @media (max-width:560px){
   .wrap{padding:20px 13px 40px}
+  /* 触屏热区不小于 44px */
+  .back,.cats a{display:inline-flex;align-items:center;min-height:44px;padding:0 14px}
+  .btn{height:44px}
   .hero{gap:14px}
   .score{width:74px;height:74px;flex-basis:74px;border-width:5px}
   .score b{font-size:24px}

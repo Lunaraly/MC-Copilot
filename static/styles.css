@@ -1462,7 +1462,7 @@ html { background:var(--code-bg); }
 /* ============ 意见反馈 ============ */
 .side-fb {
   display:flex; align-items:center; gap:8px;
-  width:100%; margin-top:10px; padding:7px 10px;
+  width:100%; margin-top:10px; padding:7px 10px; min-height:44px;
   background:var(--surface); border:1px solid var(--line-2); border-radius: var(--r-sm);
   color:var(--muted); font-family:inherit; font-size: var(--fs-xs); cursor:pointer;
   transition:background .16s, color .16s, border-color .16s;
@@ -1572,7 +1572,7 @@ body.fb-open { overflow:hidden; }
 
 /* 页脚反馈入口：视觉不变，触控热区加大到 39px，避免手机上不好点 */
 @media (max-width: 900px) {
-  .foot-fb { padding:10px 0; margin:-10px 0; min-height:39px; }
+  .foot-fb { padding:13px 0; margin:-13px 0; min-height:44px; }
   .foot-fb svg { width:15px; height:15px; flex-basis:15px; }
 }
 
