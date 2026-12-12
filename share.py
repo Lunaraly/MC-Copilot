@@ -43,11 +43,11 @@ TTL = TTL_DAYS * 86400
 MAX_FILES = _int_env("SHARE_MAX_FILES", 1000, 20, 20000)
 
 SEVERITY: dict[str, tuple[str, str]] = {
-    "critical": ("致命", "#f87171"),
-    "high": ("严重", "#fb923c"),
-    "medium": ("中等", "#fbbf24"),
-    "low": ("轻微", "#7dd3fc"),
-    "info": ("提示", "#9cb4a7"),
+    "critical": ("致命", "var(--danger)"),
+    "high": ("严重", "var(--warn)"),
+    "medium": ("中等", "var(--warn)"),
+    "low": ("轻微", "var(--accent)"),
+    "info": ("提示", "var(--dim)"),
 }
 
 _LEVEL_ICON = {"info": "·", "warn": "!", "error": "×"}
@@ -314,52 +314,83 @@ def render_md(data: dict[str, Any]) -> str:
 
 
 _CSS = """
-:root{color-scheme:dark}
+:root{
+  color-scheme:light;
+  --bg:#f2f3f7;--panel:#ffffff;--panel-2:#f7f8fa;--code:#f5f6f9;
+  --line:rgba(17,20,28,.075);--line-2:rgba(17,20,28,.14);
+  --text:#0d0f14;--muted:#575d67;--dim:#878d97;
+  --accent:#3482ff;--accent-soft:rgba(52,130,255,.10);--accent-line:rgba(52,130,255,.32);
+  --ok:#0e9e58;--warn:#d98600;--orange:#dd6516;--danger:#d93a35;
+  --sh:0 1px 2px rgba(16,20,30,.05),0 8px 24px rgba(16,20,30,.06);
+  --mono:"JetBrains Mono",ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  --sans:"MiSans",-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","HarmonyOS Sans SC","Noto Sans SC",Roboto,"Microsoft YaHei",sans-serif;
+}
+[data-theme="dark"]{
+  color-scheme:dark;
+  --bg:#08080a;--panel:#17171b;--panel-2:#1f1f24;--code:#101013;
+  --line:rgba(255,255,255,.085);--line-2:rgba(255,255,255,.15);
+  --text:#f2f3f5;--muted:#a5abb5;--dim:#71767f;
+  --accent:#4c8dff;--accent-soft:rgba(76,141,255,.16);--accent-line:rgba(76,141,255,.40);
+  --ok:#3ddc84;--warn:#ffb340;--orange:#ff8f4d;--danger:#ff6b63;
+  --sh:0 1px 2px rgba(0,0,0,.35),0 10px 28px rgba(0,0,0,.34);
+}
 *{box-sizing:border-box}
-body{margin:0;background:#080e0b;color:#e6f0ea;font:14px/1.65 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Noto Sans SC","Microsoft YaHei",sans-serif;-webkit-font-smoothing:antialiased}
-a{color:#4ade80;text-decoration:none}
+body{margin:0;background:radial-gradient(900px 460px at 12% -14%,var(--accent-soft) 0%,transparent 62%),var(--bg);
+  color:var(--text);font:14px/1.65 var(--sans);-webkit-font-smoothing:antialiased}
+a{color:var(--accent);text-decoration:none}
 a:hover{text-decoration:underline}
 .wrap{max-width:880px;margin:0 auto;padding:28px 18px 56px}
-.top{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;padding-bottom:16px;border-bottom:1px solid #1d2b24}
+.top{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;padding-bottom:16px;border-bottom:1px solid var(--line)}
 .brand{display:flex;align-items:center;gap:9px;font-weight:700;font-size:14.5px;letter-spacing:.2px}
-.brand i{width:9px;height:9px;border-radius:2px;background:#4ade80;display:inline-block}
-.brand span{color:#7d9387;font-weight:500;font-size:12.5px}
-.top .meta{font-size:11.5px;color:#7d9387}
+.brand i{width:9px;height:9px;border-radius:3px;background:var(--accent);display:inline-block}
+.brand span{color:var(--dim);font-weight:500;font-size:12.5px}
+.top .meta{font-size:11.5px;color:var(--dim)}
 .hero{display:flex;gap:20px;align-items:center;margin:24px 0 8px;flex-wrap:wrap}
-.score{width:92px;height:92px;flex:0 0 92px;border-radius:50%;border:6px solid var(--c,#4ade80);display:flex;flex-direction:column;align-items:center;justify-content:center;background:#0f1a15}
+.score{width:92px;height:92px;flex:0 0 92px;border-radius:50%;border:6px solid var(--c,var(--accent));display:flex;flex-direction:column;align-items:center;justify-content:center;background:var(--panel);box-shadow:var(--sh)}
 .score b{font-size:30px;line-height:1.1}
-.score small{font-size:10.5px;color:#7d9387;letter-spacing:.5px}
-.hero h1{margin:4px 0 6px;font-size:21px;line-height:1.45;font-weight:650}
+.score small{font-size:10.5px;color:var(--dim);letter-spacing:.5px}
+.hero h1{margin:4px 0 6px;font-size:21px;line-height:1.45;font-weight:700;letter-spacing:-.3px}
 .chips{display:flex;gap:6px;flex-wrap:wrap;margin-top:2px}
-.chip{font-size:11.5px;padding:2px 9px;border-radius:20px;background:#121d18;border:1px solid #22352b;color:#a8c0b3}
-.chip.sev{color:#f87171;border-color:#3d2323;background:#1d1414}
-h2{font-size:15px;margin:30px 0 12px;font-weight:650;display:flex;align-items:center;gap:8px}
-h2 em{font-style:normal;font-size:11.5px;font-weight:500;color:#7d9387}
-.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px 16px;background:#0f1a15;border:1px solid #1d2b24;border-radius:12px;padding:14px 16px;margin-top:18px}
+.chip{font-size:11.5px;padding:2px 10px;border-radius:999px;background:var(--panel-2);border:1px solid var(--line);color:var(--muted)}
+.chip.sev{color:var(--danger);border-color:rgba(217,58,53,.28);background:rgba(217,58,53,.08)}
+[data-theme="dark"] .chip.sev{border-color:rgba(255,107,99,.32);background:rgba(255,107,99,.10)}
+h2{font-size:15px;margin:30px 0 12px;font-weight:700;display:flex;align-items:center;gap:8px}
+h2 em{font-style:normal;font-size:11.5px;font-weight:500;color:var(--dim)}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px 16px;background:var(--panel);border:1px solid var(--line);border-radius:18px;padding:15px 17px;margin-top:18px;box-shadow:var(--sh)}
 .kv{display:flex;justify-content:space-between;gap:10px;font-size:12.5px;min-width:0}
-.kv span{color:#7d9387;white-space:nowrap}
-.kv b{font-weight:500;color:#cfe4d8;text-align:right;overflow-wrap:anywhere}
-.issue{background:#0f1a15;border:1px solid #1d2b24;border-left:3px solid var(--c,#7d9387);border-radius:12px;padding:16px 18px;margin-bottom:12px}
+.kv span{color:var(--dim);white-space:nowrap}
+.kv b{font-weight:500;color:var(--text);text-align:right;overflow-wrap:anywhere}
+.issue{background:var(--panel);border:1px solid var(--line);border-left:3px solid var(--c,var(--dim));border-radius:18px;padding:16px 18px;margin-bottom:12px;box-shadow:var(--sh)}
 .ih{display:flex;align-items:center;gap:9px;flex-wrap:wrap;margin-bottom:8px}
-.ih h3{margin:0;font-size:14.5px;font-weight:650;flex:1;min-width:180px}
-.sev{font-size:11px;padding:1px 8px;border-radius:6px;background:var(--c2,#1d2b24);color:var(--c,#7d9387);font-weight:600;white-space:nowrap}
-.cat{font-size:11.5px;color:#7d9387}
-.issue p{margin:6px 0;font-size:13px;color:#b9d0c2}
-.issue p b{color:#e6f0ea;font-weight:600;margin-right:4px}
-.steps{margin:8px 0 4px;padding-left:20px;font-size:13px;color:#cfe4d8}
+.ih h3{margin:0;font-size:14.5px;font-weight:700;flex:1;min-width:180px}
+.sev{font-size:11px;padding:1px 9px;border-radius:999px;background:var(--panel-2);color:var(--c,var(--dim));font-weight:650;white-space:nowrap;border:1px solid currentColor}
+.cat{font-size:11.5px;color:var(--dim)}
+.issue p{margin:6px 0;font-size:13px;color:var(--muted)}
+.issue p b{color:var(--text);font-weight:650;margin-right:4px}
+.steps{margin:8px 0 4px;padding-left:20px;font-size:13px;color:var(--muted)}
 .steps li{margin:4px 0}
-pre{margin:10px 0 0;padding:11px 13px;background:#0a120e;border:1px solid #1a2822;border-radius:9px;font:11.8px/1.7 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:#9db6a9;white-space:pre-wrap;overflow-wrap:anywhere}
+.steps li::marker{color:var(--accent)}
+pre{margin:10px 0 0;padding:11px 13px;background:var(--code);border:1px solid var(--line);border-radius:12px;font:11.8px/1.7 var(--mono);color:var(--muted);white-space:pre-wrap;overflow-wrap:anywhere}
 pre .ev{padding-left:40px;text-indent:-40px}
-pre .ev.hit{color:#fca5a5}
-pre .ln{color:#40584c;user-select:none;display:inline-block;width:36px;text-indent:0}
-.logs{background:#0f1a15;border:1px solid #1d2b24;border-radius:12px;padding:10px 14px}
-.logline{font:11.8px/1.9 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;display:flex;gap:10px;color:#8ba79a}
+pre .ev.hit{color:var(--danger)}
+pre .ln{color:var(--dim);user-select:none;display:inline-block;width:36px;text-indent:0}
+.logs{background:var(--panel);border:1px solid var(--line);border-radius:18px;padding:10px 14px;box-shadow:var(--sh)}
+.logline{font:11.8px/1.9 var(--mono);display:flex;gap:10px;color:var(--muted)}
 .logline span{min-width:0;overflow-wrap:anywhere}
-.logline em{font-style:normal;color:#4f6b5c;flex:0 0 52px}
-.logline.bad{color:#fca5a5}
-.foot{margin-top:34px;padding-top:16px;border-top:1px solid #1d2b24;font-size:11.5px;color:#6f877a;line-height:1.9}
-.pnote{margin-top:16px;font-size:11.5px;color:#6f877a;background:#101a15;border:1px solid #1d2b24;border-radius:9px;padding:9px 12px}
-.empty{color:#7d9387;font-size:13px}
+.logline em{font-style:normal;color:var(--dim);flex:0 0 52px}
+.logline.bad{color:var(--danger)}
+.foot{margin-top:34px;padding-top:16px;border-top:1px solid var(--line);font-size:11.5px;color:var(--dim);line-height:1.9}
+.pnote{margin-top:16px;font-size:11.5px;color:var(--dim);background:var(--panel-2);border:1px solid var(--line);border-radius:12px;padding:10px 13px}
+.empty{color:var(--dim);font-size:13px}
+.themebtn{position:fixed;right:18px;bottom:calc(18px + env(safe-area-inset-bottom));z-index:20;
+  width:40px;height:40px;border-radius:50%;display:inline-grid;place-items:center;cursor:pointer;
+  border:1px solid var(--line-2);background:var(--panel);color:var(--muted);box-shadow:var(--sh);
+  transition:color .18s,border-color .18s,transform .18s}
+.themebtn:hover{color:var(--accent);border-color:var(--accent-line);transform:rotate(-12deg)}
+.themebtn svg{width:18px;height:18px}
+.themebtn .i-sun{display:none}
+[data-theme="dark"] .themebtn .i-sun{display:block}
+[data-theme="dark"] .themebtn .i-moon{display:none}
 @media (max-width:560px){
   .wrap{padding:20px 13px 40px}
   .hero{gap:14px}
@@ -376,7 +407,7 @@ def render_html(data: dict[str, Any], sid: str) -> str:
     a = data.get("analysis") or {}
     score = _num(a.get("score"))
     grade = _esc(a.get("grade") or "—")
-    sev_color = "#4ade80" if score >= 80 else "#fbbf24" if score >= 60 else "#fb923c" if score >= 40 else "#f87171"
+    sev_color = "var(--ok)" if score >= 80 else "var(--warn)" if score >= 60 else "var(--orange)" if score >= 40 else "var(--danger)"
     srv = a.get("server") or {}
     st = a.get("stats") or {}
     tick = a.get("tick") or {}
@@ -475,7 +506,9 @@ def render_html(data: dict[str, Any], sid: str) -> str:
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <meta name="robots" content="noindex, nofollow, noarchive" />
 <meta name="referrer" content="no-referrer" />
-<meta name="color-scheme" content="dark" />
+<meta name="color-scheme" content="light dark" />
+<meta name="theme-color" content="#f2f3f7" />
+<script src="/static/theme.js?v=20261213c"></script>
 <title>{doc_label} {score}/100 · MC Copilot</title>
 <style>{_CSS}</style>
 </head>
@@ -509,9 +542,10 @@ def render_html(data: dict[str, Any], sid: str) -> str:
 
   <div class="foot">
     由 <a href="/">MC Copilot</a> 生成 · <a href="/s/{_esc(sid)}.md">下载 Markdown 版</a><br />
-    本页为静态快照，不包含可执行脚本；如需重新诊断，请回到站点重新上传日志。
+    本页为静态快照，只加载同源的主题切换脚本，不收集任何数据；如需重新诊断，请回到站点重新上传日志。
   </div>
 </div>
+<button class="themebtn" id="themeBtn" type="button" aria-label="切换夜间模式" title="切换夜间模式"><svg class="i-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg><svg class="i-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><circle cx="12" cy="12" r="4.2"/><path d="M12 2.6v2.2M12 19.2v2.2M2.6 12h2.2M19.2 12h2.2M5.4 5.4l1.6 1.6M17 17l1.6 1.6M18.6 5.4L17 7M7 17l-1.6 1.6"/></svg></button>
 </body>
 </html>"""
 
@@ -522,6 +556,9 @@ def render_missing(message: str = "链接不存在或已过期") -> str:
 <html lang="zh-CN"><head>
 <meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
 <meta name="robots" content="noindex, nofollow" />
+<meta name="color-scheme" content="light dark" />
+<meta name="theme-color" content="#f2f3f7" />
+<script src="/static/theme.js?v=20261213c"></script>
 <title>链接已失效 · MC Copilot</title>
 <style>{_CSS}</style>
 </head><body><div class="wrap">
@@ -529,10 +566,12 @@ def render_missing(message: str = "链接不存在或已过期") -> str:
   <div class="hero"><div style="min-width:0;flex:1">
     <h1>{_esc(message)}</h1>
     <div class="chips"><span class="chip">分享链接默认保留 {TTL_DAYS} 天</span></div>
-    <p style="color:#9cb4a7;font-size:13px;margin-top:14px">
+    <p style="color:var(--muted);font-size:13px;margin-top:14px">
       报告过期后会被自动删除，原始日志不在本站长期保存。<br />
       需要新的报告，请回到站点重新上传日志诊断，再点一次「生成分享链接」。
     </p>
     <p style="margin-top:18px"><a href="/">← 返回 MC Copilot</a></p>
   </div></div>
-</div></body></html>"""
+</div>
+<button class="themebtn" id="themeBtn" type="button" aria-label="切换夜间模式" title="切换夜间模式"><svg class="i-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg><svg class="i-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><circle cx="12" cy="12" r="4.2"/><path d="M12 2.6v2.2M12 19.2v2.2M2.6 12h2.2M19.2 12h2.2M5.4 5.4l1.6 1.6M17 17l1.6 1.6M18.6 5.4L17 7M7 17l-1.6 1.6"/></svg></button>
+</body></html>"""

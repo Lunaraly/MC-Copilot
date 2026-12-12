@@ -2,14 +2,15 @@
 <html lang="zh-CN">
 <head>
 <meta charset="UTF-8" />
-<meta name="theme-color" content="#070c0a" />
-<meta name="color-scheme" content="dark" />
+<meta name="theme-color" content="#f2f3f7" />
+<meta name="color-scheme" content="light dark" />
+<script src="/static/theme.js?v=20261213c"></script>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content" />
 <meta name="robots" content="noindex, nofollow" />
 <link rel="icon" href="/favicon.ico" />
 <title>后台管理 · MC Copilot</title>
-<link rel="stylesheet" href="/static/styles.css?v=20261213b" />
-<link rel="stylesheet" href="/static/admin.css?v=20261213b" />
+<link rel="stylesheet" href="/static/styles.css?v=20261213c" />
+<link rel="stylesheet" href="/static/admin.css?v=20261213c" />
 </head>
 <body class="admin-body">
 
@@ -30,6 +31,10 @@
       </div>
     </div>
     <div class="adm-bar-acts">
+      <button class="theme-btn" id="themeBtn" type="button" aria-label="切换夜间模式" title="切换夜间模式">
+        <svg class="i-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>
+        <svg class="i-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><circle cx="12" cy="12" r="4.2"/><path d="M12 2.6v2.2M12 19.2v2.2M2.6 12h2.2M19.2 12h2.2M5.4 5.4l1.6 1.6M17 17l1.6 1.6M18.6 5.4L17 7M7 17l-1.6 1.6"/></svg>
+      </button>
       <a class="btn ghost sm" href="/">返回前台</a>
       <button class="btn ghost sm" id="btnLogout" type="button">退出登录</button>
     </div>

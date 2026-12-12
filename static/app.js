@@ -2384,11 +2384,45 @@ max-players=100
     log.scrollTop = 0;
   }
 
+  /* ---------------- 日夜模式 ---------------- */
+  const THEME_KEY = "mc-theme";
+
+  function currentTheme() {
+    return document.documentElement.getAttribute("data-theme") === "dark" ? "dark" : "light";
+  }
+
+  function applyTheme(theme, persist) {
+    const dark = theme === "dark";
+    document.documentElement.setAttribute("data-theme", dark ? "dark" : "light");
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) meta.setAttribute("content", dark ? "#08080a" : "#f2f3f7");
+    const btn = $("#btnTheme");
+    if (btn) {
+      const label = dark ? "切换白天模式" : "切换夜间模式";
+      btn.title = label;
+      btn.setAttribute("aria-label", label);
+    }
+    const side = $("#btnThemeSide");
+    if (side) side.setAttribute("aria-pressed", dark ? "true" : "false");
+    if (persist) {
+      try { localStorage.setItem(THEME_KEY, dark ? "dark" : "light"); } catch (_) { /* 隐私模式 */ }
+    }
+  }
+
+  function toggleTheme() {
+    applyTheme(currentTheme() === "dark" ? "light" : "dark", true);
+  }
+
   async function init() {
     document.body.dataset.view = "dashboard";
+    applyTheme(currentTheme(), false);
+    document.addEventListener("click", (e) => {
+      if (e.target.closest("#btnTheme, #btnThemeSide")) toggleTheme();
+    });
     bind();
     bindFeedback();
     buildMobileNav();
+    syncMobileNav(document.body.dataset.view || "dashboard");
     greet();
     loadStatus();
     loadSite();

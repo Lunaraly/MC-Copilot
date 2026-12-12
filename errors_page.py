@@ -16,12 +16,13 @@ import diagnostics
 import error_samples
 
 SEVERITY_LABEL = {"critical": "致命", "high": "严重", "medium": "中等", "low": "轻微", "info": "提示"}
+# 用 CSS 变量，随日/夜主题自动换色
 SEVERITY_COLOR = {
-    "critical": "#f87171",
-    "high": "#fb923c",
-    "medium": "#fbbf24",
-    "low": "#7dd3fc",
-    "info": "#8ea79b",
+    "critical": "var(--danger)",
+    "high": "var(--warn)",
+    "medium": "var(--warn)",
+    "low": "var(--accent)",
+    "info": "var(--dim)",
 }
 
 # 分类展示顺序：先讲结果（崩溃/卡顿），再讲原因（模组/环境）
@@ -119,68 +120,95 @@ def _groups() -> list[tuple[str, list[dict[str, Any]]]]:
 
 _CSS = """
 :root{
-  --bg:#070c0a;--panel:#0f1714;--panel-2:#131e19;--line:#1e2c25;--line-2:#2a3d33;
-  --text:#e9f3ed;--muted:#9cb4a7;--dim:#7d9387;--green:#4ade80;
+  color-scheme:light;
+  --bg:#f2f3f7;--panel:#ffffff;--panel-2:#f7f8fa;--code:#f5f6f9;
+  --line:rgba(17,20,28,.075);--line-2:rgba(17,20,28,.14);
+  --text:#0d0f14;--muted:#575d67;--dim:#878d97;
+  --accent:#3482ff;--accent-soft:rgba(52,130,255,.10);--accent-line:rgba(52,130,255,.32);
+  --warn:#d98600;--danger:#d93a35;
+  --sh:0 1px 2px rgba(16,20,30,.05),0 8px 24px rgba(16,20,30,.06);
   --mono:"JetBrains Mono",ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
-  --sans:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","HarmonyOS Sans SC","MiSans","Noto Sans SC",Roboto,sans-serif;
+  --sans:"MiSans",-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","HarmonyOS Sans SC","Noto Sans SC",Roboto,sans-serif;
+}
+[data-theme="dark"]{
+  color-scheme:dark;
+  --bg:#08080a;--panel:#17171b;--panel-2:#1f1f24;--code:#101013;
+  --line:rgba(255,255,255,.085);--line-2:rgba(255,255,255,.15);
+  --text:#f2f3f5;--muted:#a5abb5;--dim:#71767f;
+  --accent:#4c8dff;--accent-soft:rgba(76,141,255,.16);--accent-line:rgba(76,141,255,.40);
+  --warn:#ffb340;--danger:#ff6b63;
+  --sh:0 1px 2px rgba(0,0,0,.35),0 10px 28px rgba(0,0,0,.34);
 }
 *{box-sizing:border-box}
-body{margin:0;background:radial-gradient(1200px 600px at 20% -10%,#0f2018 0%,transparent 60%),var(--bg);
+body{margin:0;background:radial-gradient(1100px 560px at 14% -12%,var(--accent-soft) 0%,transparent 62%),var(--bg);
   color:var(--text);font-family:var(--sans);font-size:15px;line-height:1.65;-webkit-font-smoothing:antialiased}
 a{color:inherit;text-decoration:none}
 .wrap{max-width:1080px;margin:0 auto;padding:28px 20px 80px}
 .top{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:34px}
-.brand{display:flex;align-items:center;gap:9px;font-weight:640;font-size:14px;letter-spacing:.2px}
-.brand i{width:9px;height:9px;border-radius:50%;background:var(--green);box-shadow:0 0 12px rgba(74,222,128,.7)}
+.brand{display:flex;align-items:center;gap:9px;font-weight:660;font-size:14px;letter-spacing:.2px}
+.brand i{width:9px;height:9px;border-radius:50%;background:var(--accent);box-shadow:0 0 0 4px var(--accent-soft)}
 .brand span{color:var(--dim);font-weight:400}
-.back{font-size:12.5px;color:var(--muted);border:1px solid var(--line);padding:7px 12px;border-radius:9px}
-.back:hover{border-color:var(--line-2);color:var(--text)}
-h1{font-size:clamp(23px,4vw,32px);line-height:1.25;margin:0 0 10px;letter-spacing:-.3px}
+.back{font-size:12.5px;color:var(--muted);border:1px solid var(--line-2);padding:7px 13px;border-radius:999px;background:var(--panel)}
+.back:hover{border-color:var(--accent-line);color:var(--accent)}
+h1{font-size:clamp(23px,4vw,32px);line-height:1.25;margin:0 0 10px;letter-spacing:-.5px;font-weight:750}
 .lead{color:var(--muted);font-size:14px;margin:0 0 26px;max-width:760px}
 .cats{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:30px}
-.cats a{font-size:12.5px;color:#a9c3b6;border:1px solid var(--line);border-radius:99px;padding:6px 12px}
-.cats a:hover{border-color:rgba(74,222,128,.45);color:var(--green)}
+.cats a{font-size:12.5px;color:var(--muted);border:1px solid var(--line);border-radius:999px;padding:6px 12px;background:var(--panel)}
+.cats a:hover{border-color:var(--accent-line);color:var(--accent);background:var(--accent-soft)}
 .group{margin-bottom:34px}
-.group h2{font-size:15px;margin:0 0 12px;color:#cfe4d8;display:flex;align-items:center;gap:8px}
+.group h2{font-size:15px;margin:0 0 12px;color:var(--text);display:flex;align-items:center;gap:8px;font-weight:700}
 .group h2 em{font-style:normal;font-size:11.5px;color:var(--dim);font-weight:400}
-.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:10px;align-items:stretch}
-.card{display:flex;flex-direction:column;height:100%;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px 15px;transition:border-color .16s,transform .16s}
-.card:hover{border-color:var(--line-2);transform:translateY(-1px)}
+.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:12px;align-items:stretch}
+.card{display:flex;flex-direction:column;height:100%;background:var(--panel);border:1px solid var(--line);border-radius:18px;padding:15px 16px;transition:border-color .2s cubic-bezier(.32,.72,0,1),transform .2s cubic-bezier(.32,.72,0,1),box-shadow .2s;box-shadow:var(--sh)}
+.card:hover{border-color:var(--line-2);transform:translateY(-2px)}
 .card .row{display:flex;align-items:center;gap:8px;margin-bottom:7px;flex-wrap:wrap}
-.sev{font-size:10.5px;padding:1px 7px;border-radius:99px;border:1px solid currentColor;line-height:1.7}
-.card h3{font-size:13.8px;margin:0 0 6px;line-height:1.5;font-weight:600;color:#e4efe8}
+.sev{font-size:10.5px;padding:1px 8px;border-radius:999px;border:1px solid currentColor;line-height:1.7}
+.card h3{font-size:13.8px;margin:0 0 6px;line-height:1.5;font-weight:650;color:var(--text)}
 .card p{margin:0;font-size:12.4px;color:var(--dim);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
-.detail{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:26px 26px 22px}
+.detail{background:var(--panel);border:1px solid var(--line);border-radius:22px;padding:26px 26px 22px;box-shadow:var(--sh)}
 .meta{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px}
-.meta span{font-size:11.5px;color:var(--dim);border:1px solid var(--line);border-radius:99px;padding:3px 10px}
+.meta span{font-size:11.5px;color:var(--dim);border:1px solid var(--line);border-radius:999px;padding:3px 10px}
 .block{margin-top:22px}
-.block h2{font-size:13px;letter-spacing:.06em;text-transform:uppercase;color:#8ea79b;margin:0 0 8px;font-weight:600}
-.block p{margin:0;color:#c9d8d0;font-size:14px}
-.steps{margin:0;padding-left:20px;color:#c9d8d0;font-size:14px}
+.block h2{font-size:12.5px;letter-spacing:.08em;text-transform:uppercase;color:var(--dim);margin:0 0 8px;font-weight:650}
+.block p{margin:0;color:var(--muted);font-size:14px}
+.steps{margin:0;padding-left:20px;color:var(--muted);font-size:14px}
 .steps li{margin:7px 0;padding-left:2px}
-.logblock{margin:10px 0 0;padding:14px 16px;background:#060d0a;border:1px solid var(--line);border-radius:10px;
-  font-family:var(--mono);font-size:12.2px;line-height:1.9;color:#b9d0c3;overflow-x:auto;tab-size:4;white-space:pre}
-.logblock mark{background:rgba(251,191,36,.16);color:#fbd38d;border-radius:3px;padding:1px 2px;
-  box-shadow:inset 0 -1px 0 rgba(251,191,36,.4)}
+.steps li::marker{color:var(--accent)}
+.logblock{margin:10px 0 0;padding:14px 16px;background:var(--code);border:1px solid var(--line);border-radius:12px;
+  font-family:var(--mono);font-size:12.2px;line-height:1.9;color:var(--muted);overflow-x:auto;tab-size:4;white-space:pre}
+.logblock mark{background:rgba(217,134,0,.16);color:var(--warn);border-radius:3px;padding:1px 2px;
+  box-shadow:inset 0 -1px 0 rgba(217,134,0,.4)}
+[data-theme="dark"] .logblock mark{background:rgba(255,179,64,.18);box-shadow:inset 0 -1px 0 rgba(255,179,64,.45)}
 .hint{margin:8px 0 0;font-size:12px;color:var(--dim)}
 .swipe{display:none}
-.card .snip{display:block;margin:0 0 8px;font-family:var(--mono);font-size:11.2px;color:#8fb8a3;
-  background:rgba(255,255,255,.025);border-left:2px solid rgba(74,222,128,.3);padding:4px 8px;
-  border-radius:0 5px 5px 0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.card .snip{display:block;margin:0 0 8px;font-family:var(--mono);font-size:11.2px;color:var(--muted);
+  background:var(--panel-2);border-left:2px solid var(--accent-line);padding:4px 8px;
+  border-radius:0 6px 6px 0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .tags{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
-.tags span{font-size:11.5px;color:#a9c3b6;background:rgba(74,222,128,.07);border-radius:6px;padding:2px 8px}
+.tags span{font-size:11.5px;color:var(--accent);background:var(--accent-soft);border-radius:8px;padding:2px 8px}
 .cta{margin-top:26px;display:flex;gap:10px;flex-wrap:wrap}
-.btn{display:inline-flex;align-items:center;justify-content:center;gap:7px;height:42px;padding:0 18px;border-radius:10px;
-  font-size:13.5px;font-weight:600;border:1px solid transparent;background:var(--green);color:#04120a}
-.btn.ghost{background:transparent;border-color:var(--line-2);color:#cfe4d8}
-.btn:hover{filter:brightness(1.06)}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:7px;height:42px;padding:0 18px;border-radius:12px;
+  font-size:13.5px;font-weight:600;border:1px solid transparent;
+  background:linear-gradient(175deg,#5596ff,var(--accent) 60%);color:#fff;
+  box-shadow:0 8px 22px rgba(52,130,255,.28)}
+.btn.ghost{background:var(--panel);border-color:var(--line-2);color:var(--muted);box-shadow:none}
+.btn:hover{filter:brightness(1.05)}
 .related{margin-top:32px}
-.related h2{font-size:14px;margin:0 0 12px;color:#cfe4d8}
+.related h2{font-size:14px;margin:0 0 12px;color:var(--text)}
 .related .cards{grid-template-columns:repeat(auto-fill,minmax(240px,1fr))}
 .foot{margin-top:44px;padding-top:18px;border-top:1px solid var(--line);color:var(--dim);font-size:12px;display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.themebtn{position:fixed;right:18px;bottom:calc(18px + env(safe-area-inset-bottom));z-index:20;
+  width:40px;height:40px;border-radius:50%;display:inline-grid;place-items:center;cursor:pointer;
+  border:1px solid var(--line-2);background:var(--panel);color:var(--muted);box-shadow:var(--sh);
+  transition:color .18s,border-color .18s,transform .18s}
+.themebtn:hover{color:var(--accent);border-color:var(--accent-line);transform:rotate(-12deg)}
+.themebtn svg{width:18px;height:18px}
+.themebtn .i-sun{display:none}
+[data-theme="dark"] .themebtn .i-sun{display:block}
+[data-theme="dark"] .themebtn .i-moon{display:none}
 @media(max-width:560px){
   .wrap{padding:20px 14px 64px}
-  .detail{padding:20px 16px}
+  .detail{padding:20px 16px;border-radius:18px}
   .cards{grid-template-columns:1fr}
   .brand span{display:none}
   /* 代码块保持原样横向滚动：换行会把 at 挤成孤行、丢掉堆栈层次 */
@@ -204,7 +232,9 @@ def _page(title: str, desc: str, body: str, canonical: str, jsonld: str = "") ->
 <meta property="og:title" content="{_esc(title)}" />
 <meta property="og:description" content="{_esc(desc)}" />
 <meta property="og:url" content="{_esc(canonical)}" />
-<meta name="color-scheme" content="dark" />
+<meta name="color-scheme" content="light dark" />
+<meta name="theme-color" content="#f2f3f7" />
+<script src="/static/theme.js?v=20261213c"></script>
 <style>{_CSS}</style>
 {jsonld}
 </head>
@@ -213,6 +243,10 @@ def _page(title: str, desc: str, body: str, canonical: str, jsonld: str = "") ->
 {body}
 <div class="foot"><span>MC Copilot · 我的世界服务器 AI 运维管家</span><a href="/">返回工具首页</a></div>
 </div>
+<button class="themebtn" id="themeBtn" type="button" aria-label="切换夜间模式" title="切换夜间模式">
+<svg class="i-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>
+<svg class="i-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><circle cx="12" cy="12" r="4.2"/><path d="M12 2.6v2.2M12 19.2v2.2M2.6 12h2.2M19.2 12h2.2M5.4 5.4l1.6 1.6M17 17l1.6 1.6M18.6 5.4L17 7M7 17l-1.6 1.6"/></svg>
+</button>
 </body>
 </html>"""
 
@@ -220,7 +254,7 @@ def _page(title: str, desc: str, body: str, canonical: str, jsonld: str = "") ->
 def _card(rule: dict[str, Any]) -> str:
     sev = rule.get("severity") or "info"
     return f"""<a class="card" href="/errors/{_esc(rule['id'])}">
-  <div class="row"><span class="sev" style="color:{SEVERITY_COLOR.get(sev, '#8ea79b')}">{SEVERITY_LABEL.get(sev, '提示')}</span></div>
+  <div class="row"><span class="sev" style="color:{SEVERITY_COLOR.get(sev, 'var(--dim)')}">{SEVERITY_LABEL.get(sev, '提示')}</span></div>
   <h3>{_esc(rule.get('title'))}</h3>
   {_snip_preview(rule)}
   <p>{_esc(rule.get('cause'))}</p>
@@ -249,7 +283,7 @@ def render_index(base_url: str) -> str:
   <a class="back" href="/">打开诊断工具</a>
 </div>
 <h1>Minecraft 服务端报错速查</h1>
-<p class="lead">{total} 条常见故障，按分类整理。每条都写明<strong style="color:#cfe4d8">原因、影响和修复步骤</strong>，
+<p class="lead">{total} 条常见故障，按分类整理。每条都写明<strong style="color:var(--text)">原因、影响和修复步骤</strong>，
     可以直接对照日志搜索，也可以上传 <code style="font-family:var(--mono);font-size:13px">latest.log</code> 让引擎自动定位。</p>
 <div class="cats">{nav}</div>
 {"".join(sections)}
@@ -291,7 +325,7 @@ def render_detail(rule: dict[str, Any], base_url: str) -> str:
     docs = rule.get("docs")
     docs_html = (
         f'<div class="block"><h2>参考文档</h2><p><a href="{_esc(docs)}" rel="noopener nofollow" '
-        f'style="color:#7dd3fc;word-break:break-all">{_esc(docs)}</a></p></div>'
+        f'style="color:var(--accent);word-break:break-all">{_esc(docs)}</a></p></div>'
         if docs else ""
     )
     related = "".join(_card(r) for r in _related(rule))
@@ -314,7 +348,7 @@ def render_detail(rule: dict[str, Any], base_url: str) -> str:
 </div>
 <article class="detail">
   <div class="meta">
-    <span style="color:{SEVERITY_COLOR.get(sev, '#8ea79b')};border-color:currentColor">{SEVERITY_LABEL.get(sev, '提示')}</span>
+    <span style="color:{SEVERITY_COLOR.get(sev, 'var(--dim)')};border-color:currentColor">{SEVERITY_LABEL.get(sev, '提示')}</span>
     <span>{_esc(rule.get('category') or '其他')}</span>
     <span>{len(rule.get('solutions') or [])} 步修复</span>
   </div>

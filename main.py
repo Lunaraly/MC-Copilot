@@ -56,7 +56,7 @@ async def _lifespan(_app: FastAPI):
 
 app = FastAPI(
     title="MC Copilot",
-    version="1.5.2",
+    version="1.6.0",
     docs_url="/api/docs",
     redoc_url=None,
     lifespan=_lifespan,
@@ -489,7 +489,7 @@ def drop_last_analysis(x_client_id: str | None = Header(default=None)) -> dict[s
 # 分享页是服务端渲染的纯 HTML：不加载脚本、不引用外部资源，禁止被搜索引擎收录
 _SHARE_HEADERS = {
     "Content-Security-Policy": (
-        "default-src 'none'; style-src 'unsafe-inline'; img-src data:; "
+        "default-src 'none'; style-src 'unsafe-inline'; img-src data:; script-src 'self'; "
         "base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
     ),
     "X-Robots-Tag": "noindex, nofollow, noarchive",
@@ -551,7 +551,7 @@ _ERRORS_HEADERS = {
     "Referrer-Policy": "same-origin",
     "Content-Security-Policy": (
         "default-src 'self'; style-src 'unsafe-inline'; img-src 'self' data:; "
-        "script-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+        "script-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
     ),
 }
 
