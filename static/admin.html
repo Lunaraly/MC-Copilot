@@ -10,7 +10,7 @@
 <link rel="icon" href="/favicon.ico" />
 <title>后台管理 · MC Copilot</title>
 <link rel="stylesheet" href="/static/styles.css?v=20261213f" />
-<link rel="stylesheet" href="/static/admin.css?v=20261213f" />
+<link rel="stylesheet" href="/static/admin.css?v=20261214b" />
 </head>
 <body class="admin-body">
 
@@ -25,34 +25,40 @@
           <path d="M27 11.5V21L16 26.5v-9.5z" fill="#15803d"/>
         </svg>
       </div>
-      <div class="adm-brand-txt">
-        <b>管理后台</b>
-        <span>MC Copilot</span>
-      </div>
+      <b class="adm-brand-name">后台设置</b>
     </div>
-    <div class="adm-bar-acts">
-      <button class="theme-btn" id="themeBtn" type="button" aria-label="切换夜间模式" title="切换夜间模式">
-        <svg class="i-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>
-        <svg class="i-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><circle cx="12" cy="12" r="4.2"/><path d="M12 2.6v2.2M12 19.2v2.2M2.6 12h2.2M19.2 12h2.2M5.4 5.4l1.6 1.6M17 17l1.6 1.6M18.6 5.4L17 7M7 17l-1.6 1.6"/></svg>
+    <nav class="adm-bar-acts" aria-label="后台操作">
+      <button class="adm-ibtn" id="themeBtn" type="button" aria-label="切换夜间模式" title="切换夜间模式">
+        <svg class="i-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>
+        <svg class="i-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="4.2"/><path d="M12 2.6v2.2M12 19.2v2.2M2.6 12h2.2M19.2 12h2.2M5.4 5.4l1.6 1.6M17 17l1.6 1.6M18.6 5.4L17 7M7 17l-1.6 1.6"/></svg>
       </button>
-      <a class="btn ghost sm" href="/">返回前台</a>
-      <button class="btn ghost sm" id="btnLogout" type="button">退出登录</button>
-    </div>
+      <a class="adm-ibtn" href="/" aria-label="返回前台" title="返回前台">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4.5 11.2 12 4.5l7.5 6.7"/><path d="M6.4 10v8.8a1.2 1.2 0 0 0 1.2 1.2h8.8a1.2 1.2 0 0 0 1.2-1.2V10"/></svg>
+      </a>
+      <button class="adm-ibtn" id="btnLogout" type="button" aria-label="退出登录" title="退出登录">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M14.5 7.2V5.4a1.4 1.4 0 0 0-1.4-1.4H6.4A1.4 1.4 0 0 0 5 5.4v13.2a1.4 1.4 0 0 0 1.4 1.4h6.7a1.4 1.4 0 0 0 1.4-1.4v-1.8"/><path d="M10 12h9.5"/><path d="m16.8 8.8 2.9 3.2-2.9 3.2"/></svg>
+      </button>
+    </nav>
   </header>
 
-  <div class="adm-intro">
-    <h1>后台设置</h1>
-    <p>设置按模块收在下面七个分组里，第一组是数据统计，其余点开哪一组就改哪一组，保存后前台刷新即生效。</p>
-    <div class="adm-chips">
-      <span class="adm-chip"><i>诊断引擎</i><b class="ok" id="stEngine">运行中</b></span>
-      <span class="adm-chip"><i>问答模式</i><b id="stModel">本地知识库</b></span>
-      <span class="adm-chip"><i>版本</i><b id="stVersion">—</b></span>
+  <section class="adm-hero" aria-label="运行状态">
+    <div class="adm-hero-row">
+      <span class="adm-hero-k">诊断引擎</span>
+      <b class="adm-hero-v ok" id="stEngine">运行中</b>
     </div>
-  </div>
+    <div class="adm-hero-row">
+      <span class="adm-hero-k">问答模式</span>
+      <b class="adm-hero-v" id="stModel">本地知识库</b>
+    </div>
+    <div class="adm-hero-row">
+      <span class="adm-hero-k">当前版本</span>
+      <b class="adm-hero-v" id="stVersion">—</b>
+    </div>
+  </section>
 
-  <div class="acc" id="acc">
-
-    <!-- ========== 数据统计 ========== -->
+  <div class="adm-groups">
+    <h2 class="adm-gtitle">数据与安全</h2>
+    <div class="acc">
     <section class="acc-item" data-key="stats" id="g-stats">
       <button class="acc-head" type="button" id="h-stats" aria-expanded="false" aria-controls="p-stats">
         <span class="acc-ico">
@@ -140,56 +146,6 @@
         </div></div>
       </div>
     </section>
-
-    <!-- ========== AI 接口配置 ========== -->
-    <section class="acc-item" data-key="ai" id="g-ai">
-      <button class="acc-head" type="button" id="h-ai" aria-expanded="false" aria-controls="p-ai">
-        <span class="acc-ico">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M13 2 4.5 13.5H11l-1 8.5 8.5-11.5H12z"/></svg>
-        </span>
-        <span class="acc-txt">
-          <b>AI 接口配置</b>
-          <em>接入大模型，或留空使用本地知识库</em>
-        </span>
-        <span class="acc-side">
-          <span class="acc-meta" id="aiBadge">未接入</span>
-          <svg class="acc-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
-        </span>
-      </button>
-      <div class="acc-body" id="p-ai" role="region" aria-labelledby="h-ai">
-        <div class="acc-inner"><div class="acc-pad">
-          <p class="pane-note">支持任意 OpenAI 兼容接口（OpenAI / DeepSeek / 通义 / Moonshot / 自建网关）。留空则使用内置知识库作答。</p>
-
-          <div class="field">
-            <label class="label" for="setBaseUrl">Base URL</label>
-            <input class="input" id="setBaseUrl" placeholder="https://api.deepseek.com/v1" autocomplete="off" />
-            <div class="hint">以 <code>/v1</code> 结尾，不要带 <code>/chat/completions</code></div>
-          </div>
-
-          <div class="field-grid">
-            <div class="field">
-              <label class="label" for="setApiKey">API Key</label>
-              <input class="input" id="setApiKey" type="password" placeholder="sk-..." autocomplete="new-password" />
-              <div class="hint" id="keyHint">留空表示不修改已保存的 Key</div>
-            </div>
-            <div class="field">
-              <label class="label" for="setModel">模型名</label>
-              <input class="input" id="setModel" placeholder="deepseek-chat" autocomplete="off" />
-              <div class="hint">写服务商文档里的模型 ID</div>
-            </div>
-          </div>
-
-          <div class="pane-foot">
-            <span class="dirty-tip" hidden>有未保存的修改</span>
-            <span class="test-result" id="testResult"></span>
-            <button class="btn ghost" id="btnTest" type="button">测试连接</button>
-            <button class="btn primary" id="btnSave" type="button">保存配置</button>
-          </div>
-        </div></div>
-      </div>
-    </section>
-
-    <!-- ========== 内容安全审计 ========== -->
     <section class="acc-item" data-key="audit" id="g-audit">
       <button class="acc-head" type="button" id="h-audit" aria-expanded="false" aria-controls="p-audit">
         <span class="acc-ico">
@@ -241,8 +197,91 @@
         </div></div>
       </div>
     </section>
+    <section class="acc-item" data-key="feedback" id="g-feedback">
+      <button class="acc-head" type="button" id="h-feedback" aria-expanded="false" aria-controls="p-feedback">
+        <span class="acc-ico">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M20 12a7.5 7.5 0 0 1-11 6.6L4 20l1.4-4.2A7.5 7.5 0 1 1 20 12z"/></svg>
+        </span>
+        <span class="acc-txt">
+          <b>访客反馈</b>
+          <em>前台三个入口提交的意见都会进这里</em>
+        </span>
+        <span class="acc-side">
+          <span class="acc-meta" id="metaFb">读取中…</span>
+          <svg class="acc-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+        </span>
+      </button>
+      <div class="acc-body" id="p-feedback" role="region" aria-labelledby="h-feedback">
+        <div class="acc-inner"><div class="acc-pad">
+          <div class="fb-toolbar">
+            <div class="fb-tabs" role="tablist" aria-label="反馈筛选">
+              <button class="fb-tab active" type="button" role="tab" data-fb-status="open">待处理 <b id="fbTabOpen">0</b></button>
+              <button class="fb-tab" type="button" role="tab" data-fb-status="done">已处理 <b id="fbTabDone">0</b></button>
+              <button class="fb-tab" type="button" role="tab" data-fb-status="all">全部 <b id="fbTabAll">0</b></button>
+            </div>
+            <button class="btn ghost sm" type="button" id="fbRefresh">刷新</button>
+          </div>
 
-    <!-- ========== 站点品牌 ========== -->
+          <div class="fb-list" id="fbList">
+            <div class="fb-empty">正在读取…</div>
+          </div>
+
+          <div class="row-actions" id="fbFoot" hidden>
+            <button class="btn ghost sm" type="button" id="fbClearDone">清空已处理</button>
+            <span class="hint" id="fbRetention"></span>
+          </div>
+        </div></div>
+      </div>
+    </section>
+    </div>
+    <h2 class="adm-gtitle">站点内容</h2>
+    <div class="acc">
+    <section class="acc-item" data-key="ai" id="g-ai">
+      <button class="acc-head" type="button" id="h-ai" aria-expanded="false" aria-controls="p-ai">
+        <span class="acc-ico">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M13 2 4.5 13.5H11l-1 8.5 8.5-11.5H12z"/></svg>
+        </span>
+        <span class="acc-txt">
+          <b>AI 接口配置</b>
+          <em>接入大模型，或留空使用本地知识库</em>
+        </span>
+        <span class="acc-side">
+          <span class="acc-meta" id="aiBadge">未接入</span>
+          <svg class="acc-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+        </span>
+      </button>
+      <div class="acc-body" id="p-ai" role="region" aria-labelledby="h-ai">
+        <div class="acc-inner"><div class="acc-pad">
+          <p class="pane-note">支持任意 OpenAI 兼容接口（OpenAI / DeepSeek / 通义 / Moonshot / 自建网关）。留空则使用内置知识库作答。</p>
+
+          <div class="field">
+            <label class="label" for="setBaseUrl">Base URL</label>
+            <input class="input" id="setBaseUrl" placeholder="https://api.deepseek.com/v1" autocomplete="off" />
+            <div class="hint">以 <code>/v1</code> 结尾，不要带 <code>/chat/completions</code></div>
+          </div>
+
+          <div class="field-grid">
+            <div class="field">
+              <label class="label" for="setApiKey">API Key</label>
+              <input class="input" id="setApiKey" type="password" placeholder="sk-..." autocomplete="new-password" />
+              <div class="hint" id="keyHint">留空表示不修改已保存的 Key</div>
+            </div>
+            <div class="field">
+              <label class="label" for="setModel">模型名</label>
+              <input class="input" id="setModel" placeholder="deepseek-chat" autocomplete="off" />
+              <div class="hint">写服务商文档里的模型 ID</div>
+            </div>
+          </div>
+
+          <div class="pane-foot">
+            <span class="dirty-tip" hidden>有未保存的修改</span>
+            <span class="test-result" id="testResult"></span>
+            <button class="btn ghost" id="btnTest" type="button">测试连接</button>
+            <button class="btn primary" id="btnSave" type="button">保存配置</button>
+          </div>
+        </div></div>
+      </div>
+    </section>
     <section class="acc-item" data-key="brand" id="g-brand">
       <button class="acc-head" type="button" id="h-brand" aria-expanded="false" aria-controls="p-brand">
         <span class="acc-ico">
@@ -336,8 +375,6 @@
         </div></div>
       </div>
     </section>
-
-    <!-- ========== 页脚与备案 ========== -->
     <section class="acc-item" data-key="footer" id="g-footer">
       <button class="acc-head" type="button" id="h-footer" aria-expanded="false" aria-controls="p-footer">
         <span class="acc-ico">
@@ -392,46 +429,9 @@
         </div></div>
       </div>
     </section>
-
-    <!-- ========== 访客反馈 ========== -->
-    <section class="acc-item" data-key="feedback" id="g-feedback">
-      <button class="acc-head" type="button" id="h-feedback" aria-expanded="false" aria-controls="p-feedback">
-        <span class="acc-ico">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M20 12a7.5 7.5 0 0 1-11 6.6L4 20l1.4-4.2A7.5 7.5 0 1 1 20 12z"/></svg>
-        </span>
-        <span class="acc-txt">
-          <b>访客反馈</b>
-          <em>前台三个入口提交的意见都会进这里</em>
-        </span>
-        <span class="acc-side">
-          <span class="acc-meta" id="metaFb">读取中…</span>
-          <svg class="acc-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
-        </span>
-      </button>
-      <div class="acc-body" id="p-feedback" role="region" aria-labelledby="h-feedback">
-        <div class="acc-inner"><div class="acc-pad">
-          <div class="fb-toolbar">
-            <div class="fb-tabs" role="tablist" aria-label="反馈筛选">
-              <button class="fb-tab active" type="button" role="tab" data-fb-status="open">待处理 <b id="fbTabOpen">0</b></button>
-              <button class="fb-tab" type="button" role="tab" data-fb-status="done">已处理 <b id="fbTabDone">0</b></button>
-              <button class="fb-tab" type="button" role="tab" data-fb-status="all">全部 <b id="fbTabAll">0</b></button>
-            </div>
-            <button class="btn ghost sm" type="button" id="fbRefresh">刷新</button>
-          </div>
-
-          <div class="fb-list" id="fbList">
-            <div class="fb-empty">正在读取…</div>
-          </div>
-
-          <div class="row-actions" id="fbFoot" hidden>
-            <button class="btn ghost sm" type="button" id="fbClearDone">清空已处理</button>
-            <span class="hint" id="fbRetention"></span>
-          </div>
-        </div></div>
-      </div>
-    </section>
-
-    <!-- ========== 账号与安全 ========== -->
+    </div>
+    <h2 class="adm-gtitle">账号</h2>
+    <div class="acc">
     <section class="acc-item" data-key="account" id="g-account">
       <button class="acc-head" type="button" id="h-account" aria-expanded="false" aria-controls="p-account">
         <span class="acc-ico">
@@ -484,7 +484,7 @@
         </div></div>
       </div>
     </section>
-
+    </div>
   </div>
 
   <footer class="admin-foot">
@@ -493,7 +493,7 @@
   </footer>
 </div>
 
-<div class="toast" id="toast"></div>
-<script src="/static/admin.js?v=20261213b"></script>
+<div class="toast" id="toast" role="status" aria-live="polite" aria-atomic="true"></div>
+<script src="/static/admin.js?v=20261214b"></script>
 </body>
 </html>

@@ -887,8 +887,11 @@
         const r = head.getBoundingClientRect();
         // 上面那一项收起后页面会变短，标题可能被顶出视口；标题偏下时也拉上来，
         // 保证展开的内容从标题下方开始，而不是被挤到屏幕外
-        if (r.top < 8 || r.top > window.innerHeight * 0.45) {
-          window.scrollTo({ top: Math.max(window.scrollY + r.top - 12, 0), behavior: "smooth" });
+        // 顶栏是固定定位的，滚动定位要扣掉它的高度，否则展开的标题会被顶栏盖住
+        const bar = document.querySelector(".adm-bar");
+        const barH = bar ? bar.getBoundingClientRect().height : 0;
+        if (r.top < barH + 4 || r.top > window.innerHeight * 0.45) {
+          window.scrollTo({ top: Math.max(window.scrollY + r.top - barH - 12, 0), behavior: "smooth" });
         }
       };
       // 折叠动画约 280ms，等它结束再量一次，否则量到的是动画中途的位置
@@ -968,5 +971,14 @@
     $("#pwNew2").addEventListener("keydown", (e) => { if (e.key === "Enter") changePassword(); });
   }
 
-  document.addEventListener("DOMContentLoaded", () => { bind(); initAcc(); loadAll(); });
+  /* 顶栏：滚动后才出现底线，未滚动时与内容融为一体 */
+  function initBar() {
+    const bar = $(".adm-bar");
+    if (!bar) return;
+    const sync = () => bar.classList.toggle("is-scrolled", window.scrollY > 4);
+    sync();
+    window.addEventListener("scroll", sync, { passive: true });
+  }
+
+  document.addEventListener("DOMContentLoaded", () => { bind(); initAcc(); initBar(); loadAll(); });
 })();
