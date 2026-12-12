@@ -297,7 +297,7 @@ ssl_certificate_key /etc/letsencrypt/live/mc.example.com/privkey.pem;
 | 位置 | 行为 | 原因 |
 | --- | --- | --- |
 | 80 端口 | 除 `/.well-known/acme-challenge/` 外全部 301 到 HTTPS | 续期与强制加密 |
-| `client_max_body_size 24m` | 允许上传大日志 | 应用侧单文件上限 12 MB，留余量 |
+| `client_max_body_size 24m` | 允许上传大日志与 Spark 报告 | 应用侧上限：日志 12 MB、Spark JSON 16 MB，留余量 |
 | `location /api/` | `Cache-Control: no-store` | 对话与诊断含用户数据，不能被中间层缓存 |
 | `location /static/` | 7 天缓存 | 静态文件名带 `?v=` 版本号，可放心长缓存 |
 | `location /` | `no-cache` | HTML 不缓存，改版后立刻生效 |

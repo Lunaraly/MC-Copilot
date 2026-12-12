@@ -720,6 +720,7 @@ input[type="range"]::-webkit-slider-thumb { -webkit-appearance: none; width: 16p
 .hot-main { flex: 1; min-width: 0; }
 .hot-name { font-family: var(--mono); font-size: 11.6px; color: #d6e9dd; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .hot-name span { color: #8fb3a0; }
+.hot-name .short { display: none; }
 .hot-sub { font-size: 10.6px; color: #5f7a6a; margin-top: 2px; }
 .hot-track { height: 3px; background: #16241d; border-radius: 99px; margin-top: 6px; overflow: hidden; }
 .hot-track i { display: block; height: 100%; background: linear-gradient(90deg, #4ade80, #22c55e); border-radius: 99px; }
@@ -746,13 +747,61 @@ input[type="range"]::-webkit-slider-thumb { -webkit-appearance: none; width: 16p
 @media (max-width: 1120px) { .spark-grid { grid-template-columns: 1fr; } }
 @media (max-width: 900px) {
   .spark-form { flex-direction: column; align-items: stretch; }
+  /* 竖排时 flex-basis 会变成高度，把输入框撑成 320px 的空白 */
+  .spark-form .spark-field { flex: 0 0 auto; }
   .spark-form .btn { width: 100%; }
+  /* 手机上一行放不下完整包名：只留类名末段，完整名在 title 里 */
+  .hot-name { white-space: nowrap; }
+  .hot-name .full { display: none; }
+  .hot-name .short { display: inline; }
+  .hot-pct { width: 44px; flex-basis: 44px; }
+  .thread-sub { white-space: normal; overflow-wrap: anywhere; line-height: 1.5; }
 }
 
 .spark-meta { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--line); display: grid; gap: 8px; }
 .spark-meta div { display: flex; gap: 10px; font-size: 11.8px; }
 .spark-meta span { color: var(--dim); flex: 0 0 66px; }
 .spark-meta b { color: #c8ded2; font-weight: 500; line-height: 1.6; word-break: break-word; }
+
+/* 采样质量与负载形态 */
+.spark-quality { margin-top: 12px; display: grid; gap: 6px; }
+.q-item {
+  font-size: 11.6px; line-height: 1.65; padding: 7px 10px; border-radius: 0 8px 8px 0;
+  border-left: 2px solid #2a3d33; background: rgba(22, 36, 29, .5); color: var(--muted);
+}
+.q-item.warn { border-left-color: var(--amber); background: rgba(251, 191, 36, .05); color: #f0d9a4; }
+.q-item.bad { border-left-color: var(--red); background: rgba(248, 113, 113, .06); color: #f6b6b6; }
+.q-item.info { border-left-color: #3b6ea5; background: rgba(59, 110, 165, .07); color: #a9c6e0; }
+
+.spark-mode {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px;
+  margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line);
+  font-size: 11.6px; color: var(--muted);
+}
+.spark-mode b { color: #cfe6d8; font-weight: 600; font-variant-numeric: tabular-nums; }
+.mode-tag { font-size: 10.5px; padding: 1px 8px; border-radius: 99px; border: 1px solid; letter-spacing: .2px; }
+.mode-tag.spiky { color: #f6d488; border-color: rgba(251, 191, 36, .38); background: rgba(251, 191, 36, .08); }
+.mode-tag.sustained { color: #fca5a5; border-color: rgba(248, 113, 113, .38); background: rgba(248, 113, 113, .08); }
+.mode-tag.steady { color: #86efac; border-color: rgba(74, 222, 128, .32); background: rgba(74, 222, 128, .07); }
+
+/* 线程分布 */
+.thread-block { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--line); }
+.thread-head { display: flex; justify-content: space-between; font-size: 11px; color: var(--dim); margin-bottom: 11px; }
+.thread-row { margin-bottom: 12px; }
+.thread-row:last-child { margin-bottom: 0; }
+.thread-top { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; font-size: 12.2px; margin-bottom: 6px; }
+.thread-top span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #c8ded2; }
+.thread-top em {
+  font-style: normal; font-size: 9.6px; color: #7f9c8b;
+  border: 1px solid var(--line); border-radius: 99px; padding: 0 6px; margin-left: 6px;
+}
+.thread-top b { flex: 0 0 auto; font-variant-numeric: tabular-nums; color: #cfe6d8; font-size: 12px; }
+.thread-sub {
+  font-size: 10.4px; color: #5f7a6a; margin-top: 5px; font-family: var(--mono);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+
+.tip b .ev { display: block; margin-top: 3px; font-family: var(--mono); font-size: 10.4px; font-weight: 400; color: #6f8c7b; }
 
 /* ============ 配置体检 ============ */
 .cfg-kind {

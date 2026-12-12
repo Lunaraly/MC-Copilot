@@ -9,7 +9,7 @@
 <meta name="description" content="面向服主的 Minecraft 服务器 AI 助手：日志诊断、崩溃分析、状态探测、配置生成与运维工具。" />
 <link rel="icon" href="/favicon.ico" />
 <link rel="apple-touch-icon" href="/favicon.ico" />
-<link rel="stylesheet" href="/static/styles.css?v=20261213a" />
+<link rel="stylesheet" href="/static/styles.css?v=20261213b" />
 </head>
 <body>
 <div class="app">
@@ -418,10 +418,13 @@
             </div>
             <button class="btn primary" id="btnSpark">开始分析</button>
             <button class="btn ghost" id="btnSparkDemo">看示例</button>
+            <button class="btn ghost" id="btnSparkFile" type="button">上传 JSON</button>
+            <input type="file" id="sparkFile" accept=".json,application/json" hidden />
           </div>
           <div class="note mt12">
             在服务器控制台执行 <code>spark profiler start --timeout 120</code>，卡顿复现后执行
             <code>spark profiler stop</code>，把输出的链接粘贴到上面。报告直接在你这台服务器上解析，不会转存到别处。
+            服务器不能出网时，用浏览器打开 <code>spark.lucko.me/报告ID?raw=1&amp;full=true</code> 另存为 JSON 再上传。
           </div>
         </div>
 
@@ -914,6 +917,6 @@
 
 <div class="toast" id="toast"></div>
 
-<script src="/static/app.js?v=20261213a"></script>
+<script src="/static/app.js?v=20261213b"></script>
 </body>
 </html>

@@ -56,7 +56,7 @@ async def _lifespan(_app: FastAPI):
 
 app = FastAPI(
     title="MC Copilot",
-    version="1.5.1",
+    version="1.5.2",
     docs_url="/api/docs",
     redoc_url=None,
     lifespan=_lifespan,
@@ -959,15 +959,32 @@ async def config_check(
 
 @app.post("/api/spark")
 async def spark_analyze(request: Request, payload: dict[str, Any]) -> dict[str, Any]:
+    # 服务器不能出网、或报告已过期但本地存了 JSON 时，直接解析上传内容
+    uploaded = payload.get("data")
+    if uploaded is not None:
+        try:
+            result = await run_in_threadpool(spark_report.analyze_payload, uploaded)
+        except spark_report.SparkError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        result["id"] = "local"
+        result["url"] = ""
+        result["partial"] = False
+        stats.log("spark", request.headers.get("x-client-id", ""), request.headers.get("user-agent", ""), {"o": 1})
+        return result
+
     raw = str(payload.get("url") or "").strip()
     report_id = spark_report.extract_id(raw)
     if not report_id:
         raise HTTPException(400, "请粘贴 spark.lucko.me 的报告链接，或报告 ID")
     try:
-        result = spark_report.analyze(spark_report.fetch(report_id, full=False))
+        # urllib 与解析都是阻塞活：15MB 的报告解析要几秒，
+        # 直接放在事件循环里会把所有请求一起冻住。
+        meta_data = await run_in_threadpool(spark_report.fetch, report_id, False)
+        result = await run_in_threadpool(spark_report.analyze, meta_data)
         result["partial"] = True
         try:
-            full = spark_report.analyze(spark_report.fetch(report_id, full=True))
+            full_data = await run_in_threadpool(spark_report.fetch, report_id, True)
+            full = await run_in_threadpool(spark_report.analyze, full_data)
             if full.get("has_tree"):
                 full["partial"] = False
                 result = full

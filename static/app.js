@@ -1846,20 +1846,40 @@ max-players=100
     const tps = s.tps || {};
     const mspt = s.mspt || {};
     const heap = s.heap || null;
+    const gc = s.gc || null;
 
     const tpsVal = tps["1m"];
     const tpsTone = tpsVal == null ? "" : tpsVal < 15 ? "bad" : tpsVal < 19 ? "warn" : "good";
     const msptVal = mspt["1m"];
     const msptTone = msptVal == null ? "" : msptVal > 60 ? "bad" : msptVal > 50 ? "warn" : "good";
+    const gcVal = gc && gc.pct != null ? gc.pct : null;
+    const gcTone = gcVal == null ? "" : gcVal >= 15 ? "bad" : gcVal >= 8 ? "warn" : "good";
 
     const kpis = [
       sparkKpi("平台", (p.name || "未知") + (p.minecraft ? " · " + p.minecraft : ""), p.spark_version ? "spark " + p.spark_version : ""),
       sparkKpi("采样时长", d.duration ? d.duration + " 秒" : (d.windows ? d.windows + " 个窗口" : "—"), d.interval ? "间隔 " + d.interval + "ms" : ""),
       sparkKpi("TPS", tpsVal != null ? String(tpsVal) : "—", tps["5m"] != null ? "5 分钟 " + tps["5m"] : "报告未包含", tpsTone),
       sparkKpi("MSPT", msptVal != null ? msptVal + " ms" : "—", msptVal != null && msptVal > 50 ? "超过 50ms 目标线" : "在目标线内", msptTone),
+      sparkKpi("GC 停顿", gcVal != null ? gcVal + "%" : "—", gc && gc.count != null ? gc.count + " 次 · 平均 " + (gc.avg_ms != null ? gc.avg_ms + "ms" : "—") : "报告未包含", gcTone),
       sparkKpi("堆内存", heap ? `${heap.used_mb} / ${heap.total_mb} MB` : "—", heap && heap.total_mb ? Math.round((heap.used_mb / heap.total_mb) * 100) + "% 已用" : ""),
       sparkKpi("在线人数", s.players != null ? s.players + " 人" : "—", (d.plugin_count || 0) + " 个插件 / 模组"),
     ].join("");
+
+    const quality = d.quality || {};
+    const qualityHtml = (quality.issues || []).length
+      ? `<div class="spark-quality">${quality.issues.map((i) => `<div class="q-item ${esc(i.level)}">${esc(i.text)}</div>`).join("")}</div>`
+      : "";
+
+    const pf = d.profile || {};
+    const profileHtml = pf.frames
+      ? `<div class="spark-mode">
+          <span class="mode-tag ${esc(pf.mode)}">${esc(pf.mode_label)}</span>
+          <span>中位 <b>${pf.median_ms}</b> ms</span>
+          <span>P95 <b>${pf.p95_ms}</b> ms</span>
+          <span>峰值 <b>${pf.max_ms}</b> ms${pf.peak_ratio >= 2 ? ` · 中位的 ${pf.peak_ratio} 倍` : ""}</span>
+          <span>主线程占用 <b>${pf.busy_pct != null ? pf.busy_pct + "%" : "—"}</b></span>
+        </div>`
+      : "";
 
     const owners = tree.owners || [];
     const ownersHtml = owners.map((o) => {
@@ -1875,16 +1895,37 @@ max-players=100
     const hotHtml = hot.map((h, i) => `<div class="hot-row">
         <div class="hot-rank">${String(i + 1).padStart(2, "0")}</div>
         <div class="hot-main">
-          <div class="hot-name"><span>${esc(h.class)}</span>.${esc(h.method)}</div>
+          <div class="hot-name" title="${esc(h.class)}.${esc(h.method)}"><span class="full">${esc(h.class)}</span><span class="short">${esc(String(h.class || "").split(".").pop())}</span>.${esc(h.method)}</div>
           <div class="hot-sub">${esc(h.owner)}</div>
           <div class="hot-track"><i style="width:${Math.max(4, (h.pct / maxPct) * 100)}%"></i></div>
         </div>
         <div class="hot-pct">${h.pct}%</div>
       </div>`).join("");
 
+    const threads = d.threads || [];
+    const kindTone = { main: "green", network: "amber", async: "amber", jvm: "gray", other: "gray" };
+    const threadsHtml = threads.length > 1
+      ? `<div class="thread-block">
+          <div class="thread-head"><span>线程分布</span><span>占墙钟时间</span></div>
+          ${threads.map((t) => {
+            const top = (t.hot || []).slice(0, 2)
+              .map((h) => `${String(h.class || "").split(".").pop()}.${h.method || ""}`)
+              .join(" · ");
+            return `<div class="thread-row">
+              <div class="thread-top">
+                <span>${esc(t.name)}${t.kind === "main" ? "" : `<em>${esc(t.kind_label)}</em>`}</span>
+                <b>${t.wall_pct != null ? t.wall_pct + "%" : "—"}</b>
+              </div>
+              <div class="bar"><i class="${kindTone[t.kind] || "gray"}" style="width:${Math.min(t.wall_pct || 0, 100)}%"></i></div>
+              ${top ? `<div class="thread-sub">${esc(top)}</div>` : ""}
+            </div>`;
+          }).join("")}
+        </div>`
+      : "";
+
     const tips = d.tips || [];
     const tipsHtml = tips.map((t) => `<div class="tip ${esc(t.level)}">
-        <b>${esc(t.title)}</b><p>${esc(t.text)}</p>
+        <b>${esc(t.title)}${t.evidence ? `<span class="ev">${esc(t.evidence)}</span>` : ""}</b><p>${esc(t.text)}</p>
       </div>`).join("");
 
     const partialNote = d.partial
@@ -1894,8 +1935,8 @@ max-players=100
     const noTree = !d.has_tree
       ? `<div class="card mt16">
           <div class="empty-state">
-            <h3>这份报告没有采样树</h3>
-            <p>可能只上传了元数据，或是用 <code>/spark tps</code> 生成的报告。请用 <code>/spark profiler</code> 重新采样后再试。</p>
+            <h3>这次只拿到了概览</h3>
+            <p>TPS、MSPT、内存还能看，但没有采样树就定位不到热点。用 <code>/spark profiler start --timeout 120</code> 重新采样，或上传完整的报告 JSON。</p>
           </div>
         </div>`
       : "";
@@ -1905,18 +1946,22 @@ max-players=100
           <div class="card-title">报告概览</div>
           <div class="flex aic gap8">
             ${d.demo ? '<span class="pill amber">示例数据</span>' : ""}
+            ${d.id === "local" ? '<span class="pill gray">本地 JSON</span>' : ""}
             ${d.url ? `<a class="small" href="${esc(d.url)}" target="_blank" rel="noopener">在 Spark 中打开 ↗</a>` : ""}
           </div>
         </div>
         <div class="spark-kpis">${kpis}</div>
+        ${qualityHtml}
+        ${profileHtml}
         ${partialNote}
       </div>
-      ${owners.length ? `<div class="spark-grid mt16">
+      ${(owners.length || threadsHtml) ? `<div class="spark-grid mt16">
         <div class="card">
-          <div class="card-head"><div class="card-title">时间花在哪</div><span class="small dim">主线程自身耗时归属</span></div>
-          <div class="owners">${ownersHtml}</div>
+          <div class="card-head"><div class="card-title">时间花在哪</div><span class="small dim">${d.scope === "proxy" ? "采样线程自身耗时归属" : "主线程自身耗时归属"}</span></div>
+          ${owners.length ? `<div class="owners">${ownersHtml}</div>` : '<p class="small dim">这份报告没有可归因的调用树。</p>'}
+          ${threadsHtml}
           ${(tree.thread || (d.plugins || []).length) ? `<div class="spark-meta">
-            ${tree.thread ? `<div><span>采样线程</span><b>${esc(tree.thread)}</b></div>` : ""}
+            ${tree.thread ? `<div><span>采样线程</span><b>${esc(tree.thread)}${d.thread_count > 1 ? `（共 ${d.thread_count} 个线程）` : ""}</b></div>` : ""}
             ${(d.plugins || []).length ? `<div><span>加载的组件</span><b>${esc(d.plugins.slice(0, 5).join("、"))}${d.plugins.length > 5 ? " 等 " + d.plugins.length + " 个" : ""}</b></div>` : ""}
           </div>` : ""}
         </div>
@@ -1926,7 +1971,7 @@ max-players=100
         </div>
       </div>` : ""}
       ${hot.length ? `<div class="card mt16">
-        <div class="card-head"><div class="card-title">热点方法 TOP ${hot.length}</div><span class="small dim">按自身耗时占比</span></div>
+        <div class="card-head"><div class="card-title">热点方法 TOP ${hot.length}</div><span class="small dim">${esc(tree.thread || "主线程")} · 按自身耗时占比</span></div>
         <div class="hot-list">${hotHtml}</div>
       </div>` : ""}
       ${noTree}`;
@@ -1962,6 +2007,48 @@ max-players=100
           <h3>没能解析这份报告</h3>
           <p>${esc(e.message || "未知错误")}</p>
           <p class="small dim" style="margin-top:8px">确认链接形如 spark.lucko.me/AbCdEf1234，且报告没有过期。</p>
+        </div></div>`;
+    } finally {
+      btn.disabled = false;
+      btn.textContent = old;
+    }
+  }
+
+  async function runSparkFile(file) {
+    if (!file) return;
+    if (file.size > 16 * 1024 * 1024) {
+      toast("JSON 超过 16MB，请缩短采样时间后重新导出", true);
+      return;
+    }
+    const box = $("#sparkResult");
+    const btn = $("#btnSparkFile");
+    box.innerHTML = `<div class="card"><div class="empty-state">
+        <div class="spark-spinner"></div>
+        <h3>正在读取本地报告</h3>
+        <p>${esc(file.name)} · ${(file.size / 1048576).toFixed(1)} MB</p>
+      </div></div>`;
+    btn.disabled = true;
+    const old = btn.textContent;
+    btn.textContent = "解析中";
+    try {
+      const text = await file.text();
+      let data;
+      try {
+        data = JSON.parse(text);
+      } catch (e) {
+        throw new Error("这个文件不是合法的 JSON");
+      }
+      const r = await api("/api/spark", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ data }),
+      });
+      renderSpark(r);
+    } catch (e) {
+      box.innerHTML = `<div class="card"><div class="empty-state">
+          <h3>没能解析这份报告</h3>
+          <p>${esc(e.message || "未知错误")}</p>
+          <p class="small dim" style="margin-top:8px">需要 spark 导出的原始 JSON：spark.lucko.me/报告ID?raw=1&amp;full=true</p>
         </div></div>`;
     } finally {
       btn.disabled = false;
@@ -2103,6 +2190,15 @@ max-players=100
     $("#btnSpark").addEventListener("click", () => runSpark(false));
     $("#btnSparkDemo").addEventListener("click", () => runSpark(true));
     $("#sparkUrl").addEventListener("keydown", (e) => { if (e.key === "Enter") runSpark(false); });
+    const sparkFile = $("#sparkFile");
+    if (sparkFile) {
+      $("#btnSparkFile").addEventListener("click", () => sparkFile.click());
+      sparkFile.addEventListener("change", () => {
+        const f = sparkFile.files && sparkFile.files[0];
+        sparkFile.value = "";
+        if (f) runSparkFile(f);
+      });
+    }
 
     document.addEventListener("click", (e) => {
       if (e.target.closest("[data-export]")) exportReport();
