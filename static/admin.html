@@ -4,13 +4,13 @@
 <meta charset="UTF-8" />
 <meta name="theme-color" content="#f2f3f7" />
 <meta name="color-scheme" content="light dark" />
-<script src="/static/theme.js?v=20261213c"></script>
+<script src="/static/theme.js?v=20261213e"></script>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content" />
 <meta name="robots" content="noindex, nofollow" />
 <link rel="icon" href="/favicon.ico" />
 <title>后台管理 · MC Copilot</title>
-<link rel="stylesheet" href="/static/styles.css?v=20261213c" />
-<link rel="stylesheet" href="/static/admin.css?v=20261213d" />
+<link rel="stylesheet" href="/static/styles.css?v=20261213e" />
+<link rel="stylesheet" href="/static/admin.css?v=20261213e" />
 </head>
 <body class="admin-body">
 
@@ -308,7 +308,7 @@
                 <div class="asset-actions">
                   <button class="btn sm" id="btnPickLogo" type="button">上传图片</button>
                   <button class="btn ghost sm" id="btnResetLogo" type="button">恢复默认</button>
-                  <input type="file" id="fileLogo" accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml" hidden />
+                  <input type="file" id="fileLogo" aria-label="选择站点 Logo 图片" accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml" hidden />
                 </div>
               </div>
               <div class="asset-hint" id="logoHint">PNG / JPG / WEBP / SVG，1MB 以内</div>
@@ -321,7 +321,7 @@
                 <div class="asset-actions">
                   <button class="btn sm" id="btnPickFavicon" type="button">上传图标</button>
                   <button class="btn ghost sm" id="btnResetFavicon" type="button">恢复默认</button>
-                  <input type="file" id="fileFavicon" accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml,image/x-icon,.ico" hidden />
+                  <input type="file" id="fileFavicon" aria-label="选择浏览器图标" accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml,image/x-icon,.ico" hidden />
                 </div>
               </div>
               <div class="asset-hint" id="faviconHint">PNG / ICO / SVG，1MB 以内，换图后刷新或重开标签页</div>

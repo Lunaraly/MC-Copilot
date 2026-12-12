@@ -9,8 +9,8 @@
 <meta name="description" content="面向服主的 Minecraft 服务器 AI 助手：日志诊断、崩溃分析、状态探测、配置生成与运维工具。" />
 <link rel="icon" href="/favicon.ico" />
 <link rel="apple-touch-icon" href="/favicon.ico" />
-<script src="/static/theme.js?v=20261213c"></script>
-<link rel="stylesheet" href="/static/styles.css?v=20261213c" />
+<script src="/static/theme.js?v=20261213e"></script>
+<link rel="stylesheet" href="/static/styles.css?v=20261213e" />
 </head>
 <body>
 <div class="app">
@@ -286,7 +286,7 @@
                 </div>
                 <strong>拖入日志文件，或点击选择</strong>
                 <span>latest.log / crash-report / hs_err_pid，单次最大 12MB</span>
-                <input type="file" id="fileInput" multiple accept=".log,.txt,.gz,.json" class="hidden" />
+                <input type="file" id="fileInput" aria-label="选择日志文件" multiple accept=".log,.txt,.gz,.json" class="hidden" />
               </div>
               <div class="filelist" id="fileList"></div>
 
@@ -295,7 +295,7 @@
                 <button class="btn sm ghost" id="btnPasteToggle">展开</button>
               </div>
               <div id="pasteWrap" class="hidden">
-                <textarea class="textarea" id="logText" placeholder="[12:03:25] [Server thread/ERROR]: ...&#10;把 latest.log 的关键片段粘贴到这里"></textarea>
+                <textarea class="textarea" id="logText" aria-label="粘贴日志内容" placeholder="[12:03:25] [Server thread/ERROR]: ...&#10;把 latest.log 的关键片段粘贴到这里"></textarea>
               </div>
 
               <div class="flex gap8 mt16">
@@ -351,7 +351,7 @@
             <div class="chat-input-wrap">
               <div class="suggest" id="chatSuggest"></div>
               <div class="chat-input">
-                <textarea id="chatInput" rows="1" placeholder="请描述你需要咨询的问题"></textarea>
+                <textarea id="chatInput" aria-label="向 AI 提问" rows="1" placeholder="请描述你需要咨询的问题"></textarea>
                 <button class="btn primary" id="btnSend" style="height:34px">发送</button>
               </div>
               <div class="chat-hint">
@@ -368,11 +368,11 @@
           <div class="card">
             <div class="card-head"><div class="card-title">探测目标</div></div>
             <div class="field">
-              <label class="label">服务器地址</label>
+              <label class="label" for="pingHost">服务器地址</label>
               <input class="input" id="pingHost" placeholder="play.example.com 或服务器 IP" />
             </div>
             <div class="field">
-              <label class="label">端口</label>
+              <label class="label" for="pingPort">端口</label>
               <input class="input" id="pingPort" type="number" value="25565" min="1" max="65535" />
             </div>
             <button class="btn primary" id="btnPing" style="width:100%">开始探测</button>
@@ -426,13 +426,13 @@
           </div>
           <div class="spark-form">
             <div class="field spark-field">
-              <label class="label">报告链接或 ID</label>
+              <label class="label" for="sparkUrl">报告链接或 ID</label>
               <input class="input" id="sparkUrl" placeholder="https://spark.lucko.me/AbCdEf1234" autocomplete="off" />
             </div>
             <button class="btn primary" id="btnSpark">开始分析</button>
             <button class="btn ghost" id="btnSparkDemo">看示例</button>
             <button class="btn ghost" id="btnSparkFile" type="button">上传 JSON</button>
-            <input type="file" id="sparkFile" accept=".json,application/json" hidden />
+            <input type="file" id="sparkFile" aria-label="上传 spark 报告 JSON" accept=".json,application/json" hidden />
           </div>
           <div class="note mt12">
             在服务器控制台执行 <code>spark profiler start --timeout 120</code>，卡顿复现后执行
@@ -469,20 +469,20 @@
                 </div>
                 <strong>拖入配置文件，或点击选择</strong>
                 <span>server.properties / paper-global.yml / spigot.yml / bukkit.yml</span>
-                <input type="file" id="cfgInput" multiple accept=".properties,.yml,.yaml,.txt" class="hidden" />
+                <input type="file" id="cfgInput" aria-label="选择配置文件" multiple accept=".properties,.yml,.yaml,.txt" class="hidden" />
               </div>
               <div class="filelist" id="cfgFileList"></div>
 
               <div class="flex between aic mt16 mb12">
                 <span class="small dim">或粘贴内容</span>
-                <select class="input cfg-kind" id="cfgKind">
+                <select class="input cfg-kind" id="cfgKind" aria-label="配置文件类型">
                   <option value="server.properties">server.properties</option>
                   <option value="paper-global.yml">paper-global.yml</option>
                   <option value="spigot.yml">spigot.yml</option>
                   <option value="bukkit.yml">bukkit.yml</option>
                 </select>
               </div>
-              <textarea class="textarea" id="cfgText" placeholder="view-distance=16&#10;online-mode=false&#10;max-tick-time=-1"></textarea>
+              <textarea class="textarea" id="cfgText" aria-label="粘贴配置内容" placeholder="view-distance=16&#10;online-mode=false&#10;max-tick-time=-1"></textarea>
 
               <div class="flex gap8 mt16">
                 <button class="btn primary" id="btnCfgCheck" style="flex:1">开始体检</button>
@@ -521,7 +521,7 @@
           <div class="card">
             <div class="card-head"><div class="card-title">server.properties</div></div>
             <div class="field">
-              <label class="label">预设</label>
+              <label class="label" for="cfgPreset">预设</label>
               <select class="select" id="cfgPreset">
                 <option value="survival">生存服务器（推荐）</option>
                 <option value="creative">创造 / 建筑服</option>
@@ -531,36 +531,36 @@
               </select>
             </div>
             <div class="field">
-              <label class="label">MOTD（支持 § 颜色代码）</label>
+              <label class="label" for="cfgMotd">MOTD（支持 § 颜色代码）</label>
               <input class="input" id="cfgMotd" value="§a生存服 §7| §e1.20.4 §7| §f欢迎加入" />
             </div>
             <div class="row">
               <div class="field">
-                <label class="label">最大玩家数</label>
+                <label class="label" for="cfgMaxPlayers">最大玩家数</label>
                 <input class="input" id="cfgMaxPlayers" type="number" value="30" />
               </div>
               <div class="field">
-                <label class="label">世界名称</label>
+                <label class="label" for="cfgLevelName">世界名称</label>
                 <input class="input" id="cfgLevelName" value="world" />
               </div>
             </div>
             <div class="field">
-              <label class="label">视距 <span class="mono" id="cfgViewVal" style="color:var(--accent)">8</span>（越高越吃带宽）</label>
+              <label class="label" for="cfgView">视距 <span class="mono" id="cfgViewVal" style="color:var(--accent)">8</span>（越高越吃带宽）</label>
               <input type="range" id="cfgView" min="4" max="16" value="8" />
             </div>
             <div class="field">
-              <label class="label">模拟距离 <span class="mono" id="cfgSimVal" style="color:var(--accent)">6</span>（越高越吃 CPU）</label>
+              <label class="label" for="cfgSim">模拟距离 <span class="mono" id="cfgSimVal" style="color:var(--accent)">6</span>（越高越吃 CPU）</label>
               <input type="range" id="cfgSim" min="3" max="12" value="6" />
             </div>
             <div class="row">
               <div class="field">
-                <label class="label">难度</label>
+                <label class="label" for="cfgDifficulty">难度</label>
                 <select class="select" id="cfgDifficulty">
                   <option>peaceful</option><option>easy</option><option selected>normal</option><option>hard</option>
                 </select>
               </div>
               <div class="field">
-                <label class="label">默认模式</label>
+                <label class="label" for="cfgGamemode">默认模式</label>
                 <select class="select" id="cfgGamemode">
                   <option>survival</option><option>creative</option><option>adventure</option><option>spectator</option>
                 </select>
@@ -568,14 +568,14 @@
             </div>
             <div class="row">
               <div class="field">
-                <label class="label">正版验证</label>
+                <label class="label" for="cfgOnline">正版验证</label>
                 <select class="select" id="cfgOnline">
                   <option value="true" selected>开启（正版）</option>
                   <option value="false">关闭（离线，需 AuthMe）</option>
                 </select>
               </div>
               <div class="field">
-                <label class="label">白名单</label>
+                <label class="label" for="cfgWhitelist">白名单</label>
                 <select class="select" id="cfgWhitelist">
                   <option value="true" selected>开启</option>
                   <option value="false">关闭</option>
@@ -584,11 +584,11 @@
             </div>
             <div class="row">
               <div class="field">
-                <label class="label">PvP</label>
+                <label class="label" for="cfgPvp">PvP</label>
                 <select class="select" id="cfgPvp"><option value="true" selected>允许</option><option value="false">禁止</option></select>
               </div>
               <div class="field">
-                <label class="label">允许飞行</label>
+                <label class="label" for="cfgFlight">允许飞行</label>
                 <select class="select" id="cfgFlight"><option value="false" selected>禁止</option><option value="true">允许</option></select>
               </div>
             </div>
@@ -615,13 +615,13 @@
           <div class="card">
             <div class="card-head"><div class="card-title">启动参数生成器</div></div>
             <div class="field">
-              <label class="label">分配内存 <span class="mono" id="ramVal" style="color:var(--accent)">4 GB</span></label>
+              <label class="label" for="ramRange">分配内存 <span class="mono" id="ramVal" style="color:var(--accent)">4 GB</span></label>
               <input type="range" id="ramRange" min="1" max="32" value="4" />
               <div class="flex between small dim mt8"><span>1 GB</span><span>32 GB</span></div>
             </div>
             <div class="row">
               <div class="field">
-                <label class="label">Java 版本</label>
+                <label class="label" for="javaVer">Java 版本</label>
                 <select class="select" id="javaVer">
                   <option value="21">Java 21 · 1.20.5+</option>
                   <option value="17" selected>Java 17 · 1.17–1.20.4</option>
@@ -629,12 +629,12 @@
                 </select>
               </div>
               <div class="field">
-                <label class="label">服务端 jar</label>
+                <label class="label" for="jarName">服务端 jar</label>
                 <input class="input" id="jarName" value="server.jar" />
               </div>
             </div>
             <div class="field">
-              <label class="label">系统</label>
+              <label class="label" for="osType">系统</label>
               <select class="select" id="osType">
                 <option value="linux" selected>Linux（start.sh）</option>
                 <option value="windows">Windows（start.bat）</option>
@@ -766,7 +766,7 @@
               </div>
               <strong>拖入图片，或点击选择</strong>
               <span>PNG · 建议 64×64 · 不超过 8MB</span>
-              <input type="file" id="iconInput" accept="image/png,.png" class="hidden" />
+              <input type="file" id="iconInput" aria-label="选择服务器图标 PNG" accept="image/png,.png" class="hidden" />
             </div>
 
             <div id="iconInfo" class="mt12"></div>
@@ -812,7 +812,7 @@
         <div class="card">
           <div class="flex between aic gap12 wrap mb12">
             <div class="card-title">Minecraft 常用命令</div>
-            <input class="input" id="cmdSearch" placeholder="搜索命令或用途…" style="max-width:280px" />
+            <input class="input" id="cmdSearch" aria-label="搜索命令或用途" placeholder="搜索命令或用途…" style="max-width:280px" />
           </div>
           <div class="flex wrap gap6 mb16" id="cmdCats"></div>
           <div style="overflow-x:auto">
@@ -873,7 +873,7 @@
       </div>
 
       <!-- 蜜罐：正常用户看不到也不会填 -->
-      <div class="fb-hp" aria-hidden="true"><input type="text" id="fbWebsite" tabindex="-1" autocomplete="off" /></div>
+      <div class="fb-hp" aria-hidden="true"><input type="text" id="fbWebsite" aria-label="请勿填写" tabindex="-1" autocomplete="off" /></div>
 
       <p class="fb-note">提交时会附带当前页面、屏幕尺寸与浏览器版本，仅用于定位问题；反馈内容不会公开展示。</p>
 
@@ -910,7 +910,7 @@
 
     <div id="shareReady" hidden>
       <div class="field">
-        <label class="label">分享链接</label>
+        <label class="label" for="shareUrl">分享链接</label>
         <div class="share-link-row">
           <input class="input mono" id="shareUrl" readonly />
           <button class="btn sm primary" id="btnCopyShare" type="button">复制</button>
@@ -928,8 +928,8 @@
   </div>
 </div>
 
-<div class="toast" id="toast"></div>
+<div class="toast" id="toast" role="status" aria-live="polite" aria-atomic="true"></div>
 
-<script src="/static/app.js?v=20261213c"></script>
+<script src="/static/app.js?v=20261213e"></script>
 </body>
 </html>
