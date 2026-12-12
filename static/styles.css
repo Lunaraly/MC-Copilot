@@ -1080,7 +1080,7 @@ button, a, [role="button"], .mtab-item, .msheet-item { touch-action:manipulation
 
   /* 输入框字号 16px，避免部分 Android 浏览器聚焦时整页放大 */
   .input, .select { font-size: var(--fs-md); }
-  .btn { min-height:42px; }
+  .btn { min-height:44px; }
   .btn.sm { min-height:34px; }
   .icon-btn { min-height:38px; }
 
@@ -1186,7 +1186,7 @@ button, a, [role="button"], .mtab-item, .msheet-item { touch-action:manipulation
   /* ---------- 聊天页高度按动态视口算 ---------- */
   .chat-shell { height:calc(100vh - 246px); height:calc(100dvh - 246px); min-height:300px; }
   .chat-input textarea { font-size: var(--fs-md); }
-  .chat-input .btn { min-height:40px; }
+  .chat-input .btn { min-height:44px; }
 
   /* ---------- 通用组件在窄屏的呼吸感 ---------- */
   .hero { padding:20px 18px; }
@@ -1296,7 +1296,7 @@ html { background:var(--code-bg); }
 /* 触摸屏 PC / 平板横屏：放大点击区，不改变布局 */
 @media (pointer: coarse) and (min-width: 901px) {
   .nav-item { min-height:44px; }
-  .btn { min-height:40px; }
+  .btn { min-height:44px; }
   .btn.sm { min-height:34px; }
   .guide-opt { min-height:48px; }
 }
@@ -1420,7 +1420,7 @@ html { background:var(--code-bg); }
   body[data-view="chat"] .msg .avatar { display:none; }
   body[data-view="chat"] .bubble { padding:10px 12px; font-size: var(--fs-sm); line-height:1.7; }
   body[data-view="chat"] .chat-input { padding:6px 6px 6px 11px; }
-  body[data-view="chat"] .chat-input .btn { min-height:38px; padding:0 16px; }
+  body[data-view="chat"] .chat-input .btn { min-height:44px; padding:0 16px; }
   body[data-view="chat"] .chat-tip { display:none; }
   body[data-view="chat"] .chat-head { justify-content:space-between; margin-bottom:6px; }
   body[data-view="chat"] .chat-scope { font-size: var(--fs-2xs); padding:0 7px; }
@@ -1592,7 +1592,7 @@ body.fb-open { overflow:hidden; }
   .fb-field .hint { display:none; }
   .fb-textarea { min-height:62px; height:62px; font-size: var(--fs-base); }
   .fb-note { display:none; }
-  .fb-actions .btn { min-height:40px; }
+  .fb-actions .btn { min-height:44px; }
 }
 
 /* ============ MOTD 编辑 ============ */
@@ -2402,7 +2402,7 @@ input[type="range"]:focus-visible::-moz-range-thumb {
   .motd-tool-row { flex-direction: column; align-items: stretch; gap: 6px; }
   .motd-tool-label { flex: 0 0 auto; padding-top: 0; }
   .motd-palette { grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 4px; }
-  .motd-swatch { width: 100%; height: 40px; border-radius: var(--r-xs); }
+  .motd-swatch { width: 100%; height: 44px; border-radius: var(--r-xs); }
   .motd-fmt { min-width: 44px; height: 44px; font-size: var(--fs-base); border-radius: var(--r-sm); }
   .motd-color { width: 56px; height: 44px; border-radius: var(--r-sm); }
 
@@ -2411,7 +2411,7 @@ input[type="range"]:focus-visible::-moz-range-thumb {
     -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 28px), transparent);
     mask-image: linear-gradient(90deg, #000 calc(100% - 28px), transparent);
   }
-  body[data-view="chat"] .suggest button { min-height: 40px; padding: 0 13px; font-size: var(--fs-xs); }
+  body[data-view="chat"] .suggest button { min-height: 44px; padding: 0 14px; font-size: var(--fs-xs); }
 }
 
 /* ============================================================
