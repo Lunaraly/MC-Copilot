@@ -1473,15 +1473,6 @@ html { background:var(--code-bg); }
 .side-fb:hover { background:var(--surface); border-color:var(--line-2); color:var(--text); }
 .side-fb:focus-visible { outline:2px solid rgba(var(--ok-rgb), 0.55); outline-offset:2px; }
 
-.foot-fb {
-  display:inline-flex; align-items:center; gap:5px;
-  background:none; border:0; padding:0; cursor:pointer;
-  color:var(--muted); font-family:inherit; font-size: var(--fs-xs); white-space:nowrap;
-}
-.foot-fb svg { width:14px; height:14px; flex:0 0 14px; opacity:.8; }
-.foot-fb:hover { color:var(--ok); }
-.foot-fb:focus-visible { outline:2px solid rgba(var(--ok-rgb), 0.55); outline-offset:3px; border-radius:4px; }
-
 /* 手机抽屉里的入口占满一行 */
 .msheet-fb { grid-column:1 / -1; }
 
@@ -1573,8 +1564,6 @@ body.fb-open { overflow:hidden; }
 
 /* 页脚反馈入口：视觉不变，触控热区加大到 39px，避免手机上不好点 */
 @media (max-width: 900px) {
-  .foot-fb { padding:13px 0; margin:-13px 0; min-height:44px; }
-  .foot-fb svg { width:15px; height:15px; flex-basis:15px; }
 }
 
 /* 手机横屏高度只有 390px 左右：压缩到一屏内，不用滚动就能看到提交按钮 */
@@ -2317,8 +2306,8 @@ a { color: var(--accent); }
 
 /* ---------- 页脚 ---------- */
 .site-foot { border-top: 1px solid var(--line); background: transparent; }
-.foot-links a:hover, .foot-fb:hover { color: var(--accent); }
-.foot-links a:focus-visible, .foot-fb:focus-visible, .side-fb:focus-visible { outline-color: var(--accent-line); }
+.foot-links a:hover { color: var(--accent); }
+.foot-links a:focus-visible, .side-fb:focus-visible { outline-color: var(--accent-line); }
 
 /* ---------- 暗色微调 ---------- */
 [data-theme="dark"] .card { box-shadow: var(--sh-1); }
