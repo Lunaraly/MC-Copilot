@@ -220,13 +220,11 @@
     const headers = Object.assign({ "X-Client-Id": clientId() }, opts.headers || {});
     const { ctrl: given, timeout: timeoutMs = 75000, ...init } = opts;
     const ctrl = given || new AbortController();
-    let timer = null;
-    if (!given) {
-      timer = setTimeout(() => {
-        ctrl.tag = "timeout";
-        ctrl.abort();
-      }, timeoutMs);
-    }
+    // 即使外部传了 ctrl（手动取消用），也要挂超时，否则这类请求永远等不到结束
+    const timer = setTimeout(() => {
+      ctrl.tag = "timeout";
+      ctrl.abort();
+    }, timeoutMs);
     try {
       const res = await fetch(path, Object.assign({}, init, { headers, signal: ctrl.signal }));
       if (!res.ok) {
@@ -247,7 +245,7 @@
       }
       throw e;
     } finally {
-      if (timer) clearTimeout(timer);
+      clearTimeout(timer);
     }
   }
 

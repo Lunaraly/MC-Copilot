@@ -64,7 +64,7 @@ async def _lifespan(_app: FastAPI):
 
 app = FastAPI(
     title="MC Copilot",
-    version="1.8.5",
+    version="1.8.6",
     docs_url="/api/docs",
     redoc_url=None,
     lifespan=_lifespan,
@@ -512,12 +512,15 @@ async def analyze_logs(
     # 这里手动解析并放开到与业务上限一致。
     try:
         form = await request.form(
-            max_files=20,
+            max_files=50,
             max_fields=10,
             max_part_size=MAX_UPLOAD_UNPACKED,
         )
-    except Exception:  # noqa: BLE001  超限时 Starlette 抛 MultiPartException
-        raise HTTPException(413, "日志体积超过限制，请只上传出问题的时间段")
+    except Exception as exc:  # noqa: BLE001  超限时 Starlette 抛 MultiPartException
+        # 体积超限和表单结构异常要分开提示，否则「文件太多」会被说成「文件太大」
+        if "size" in str(exc).lower():
+            raise HTTPException(413, "日志体积超过限制，请只上传出问题的时间段")
+        raise HTTPException(400, "上传内容格式异常，请刷新页面后重试")
 
     # request.form() 解析出的是 Starlette 基类对象，不是 FastAPI 的子类，必须按基类判断
     files = [f for f in form.getlist("files") if isinstance(f, FormUploadFile)]
@@ -993,8 +996,10 @@ async def upload_site_asset(request: Request) -> dict[str, Any]:
     try:
         form = await request.form(max_files=2, max_fields=4,
                                   max_part_size=siteinfo.ASSET_MAX_BYTES * 4)
-    except Exception:  # noqa: BLE001
-        raise HTTPException(413, "图片超过 1MB，请先压缩再上传")
+    except Exception as exc:  # noqa: BLE001
+        if "size" in str(exc).lower():
+            raise HTTPException(413, "图片超过 1MB，请先压缩再上传")
+        raise HTTPException(400, "上传内容格式异常，请刷新页面后重试")
 
     kind = form.get("kind")
     file = next((f for f in form.getlist("file") if isinstance(f, FormUploadFile)), None)
@@ -1080,8 +1085,10 @@ async def config_check(request: Request) -> dict[str, Any]:
             max_fields=6,
             max_part_size=MAX_CONFIG_BYTES * 4,
         )
-    except Exception:  # noqa: BLE001
-        raise HTTPException(413, "单个文件超过 4MB，请只上传配置文件本身")
+    except Exception as exc:  # noqa: BLE001
+        if "size" in str(exc).lower():
+            raise HTTPException(413, "单个文件超过 4MB，请只上传配置文件本身")
+        raise HTTPException(400, "上传内容格式异常，请刷新页面后重试")
 
     files = [f for f in form.getlist("files") if isinstance(f, FormUploadFile)]
     paste = form.get("paste") if isinstance(form.get("paste"), str) else ""
@@ -1166,7 +1173,7 @@ def spark_sample() -> dict[str, Any]:
 
 
 @app.post("/api/admin/password")
-async def change_admin_password(payload: dict[str, Any]) -> Response:
+async def change_admin_password(payload: dict[str, Any], request: Request) -> Response:
     old = str(payload.get("old") or "")
     new = str(payload.get("new") or "")
     if len(new) < 8:
@@ -1176,7 +1183,27 @@ async def change_admin_password(payload: dict[str, Any]) -> Response:
     if not _verify_admin(old):
         raise HTTPException(403, "当前密码不正确")
     _set_admin_password(new)
-    return JSONResponse({"ok": True, "message": "密码已更新，下次登录请使用新密码"})
+
+    # 会话签名里带了密码指纹，改完密码旧 cookie 立刻失效。
+    # 这里给当前设备补签一个，避免「改完密码自己也被踢回登录页」，其它设备仍然失效。
+    ttl = 12 * 3600
+    raw = request.cookies.get(SESSION_COOKIE, "")
+    if "." in raw:
+        try:
+            ttl = max(300, min(30 * 86400, int(raw.split(".", 1)[0]) - int(time.time())))
+        except ValueError:
+            pass
+    resp = JSONResponse({"ok": True, "message": "密码已更新，其它设备需要重新登录"})
+    resp.set_cookie(
+        SESSION_COOKIE,
+        _make_session(ttl),
+        max_age=ttl,
+        httponly=True,
+        samesite="lax",
+        secure=request.headers.get("x-forwarded-proto", request.url.scheme) == "https",
+        path="/",
+    )
+    return resp
 
 
 @app.get("/login")
