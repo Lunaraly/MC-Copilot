@@ -172,6 +172,16 @@ async function shot(page, name) {
 
 /* ------------------------------------------------------------------ HTTP */
 
+/** 首页引用的静态资源版本号，取它才能拿到用户实际加载的那份 JS */
+let cachedToken = "";
+async function assetToken() {
+  if (cachedToken) return cachedToken;
+  const index = await http("/");
+  const tokens = [...index.text.matchAll(/\?v=([A-Za-z0-9_.-]+)/g)].map((m) => m[1]);
+  cachedToken = tokens[0] || "";
+  return cachedToken;
+}
+
 async function http(pathname, opts = {}) {
   const res = await fetch(BASE + pathname, { redirect: "manual", ...opts });
   const text = await res.text();
@@ -216,9 +226,14 @@ async function suiteBasic() {
   const uniq = [...new Set(versions)];
   assertEqual(uniq.length, 1, `静态资源版本号不一致：${uniq.join(" / ")}`);
 
-  const appJs = await http("/static/app.js");
+  const appJs = await http(`/static/app.js?v=${encodeURIComponent(uniq[0])}`);
   assertEqual(appJs.status, 200, "/static/app.js 状态码");
   assert(appJs.text.length > 50000, `/static/app.js 内容过短：${appJs.text.length} 字节`);
+  // 前端版本必须与后端一致：改了 JS 却忘了改 ?v=，CDN 会继续发旧文件
+  assert(
+    appJs.text.includes(`前端 v${health.json.version}`),
+    `首页引用的 app.js 不是 v${health.json.version}，说明静态资源版本号没更新或 CDN 还在发旧文件`
+  );
 
   assertEqual((await http("/static/not-exist.js")).status, 404, "不存在的静态文件应 404");
 
@@ -307,20 +322,16 @@ async function suiteMobile(browser) {
     const openSheet = async () => {
       const n = await page.$$eval(".mtab-item[data-more]", (els) => els.length);
       assertEqual(n, 1, `「更多」按钮数量异常：${n}`);
+      // 固定底栏在移动模拟下用坐标点击会偶发落空，这里直接派发 DOM click
       await page.$eval(".mtab-item[data-more]", (el) => el.click());
       await sleep(300);
       const state = await page.evaluate(() => {
         const s = document.querySelector("#msheet");
         const more = document.querySelector(".mtab-item[data-more]");
-        const r = more ? more.getBoundingClientRect() : null;
-        const hit = r ? document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2) : null;
         return {
           cls: s ? s.className : "(无 #msheet)",
           aria: more ? more.getAttribute("aria-expanded") : "(无 more)",
           view: document.body.dataset.view,
-          scrollY: window.scrollY,
-          rect: r ? [Math.round(r.x), Math.round(r.y), Math.round(r.width), Math.round(r.height)] : null,
-          hit: hit ? `${hit.tagName}.${hit.className}` : null,
         };
       });
       assert(/open/.test(state.cls), `功能面板未打开：${JSON.stringify(state)}`);
@@ -457,20 +468,18 @@ async function suiteChat(browser) {
 
 /** 前端超时与手动取消（把 75s 超时改成 3s 来真实触发） */
 async function suiteTimeout(browser) {
-  const src = await http("/static/app.js");
+  // 必须带 ?v= 取：不带版本号的 URL 是另一个缓存键，CDN 上可能还是旧文件
+  const src = await http(`/static/app.js?v=${encodeURIComponent(await assetToken())}`);
   const needle = "timeout: timeoutMs = 75000";
   assert(src.text.includes(needle), `app.js 里找不到超时默认值「${needle}」，检查是否改了实现`);
   const patched = src.text.replace(needle, "timeout: timeoutMs = 3000");
 
   const { page, assertClean, reset } = await newPage(browser);
   await page.setRequestInterception(true);
-  page.on("request", async (req) => {
-    const url = req.url();
-    if (url.includes("/static/app.js")) {
-      await req.respond({ status: 200, contentType: "application/javascript; charset=utf-8", body: patched });
-      return;
+  page.on("request", (req) => {
+    if (req.url().includes("/static/app.js")) {
+      return req.respond({ status: 200, contentType: "application/javascript; charset=utf-8", body: patched });
     }
-    if (url.includes("/api/chat")) await sleep(6000);
     req.continue().catch(() => {});
   });
 
@@ -479,12 +488,26 @@ async function suiteTimeout(browser) {
   await sleep(300);
   reset();
 
+  // 用 CDP 给网络加延迟，而不是暂停请求：
+  // 暂停后再 abort，Chrome 有时仍会等上游返回，测出来的是假超时
+  const cdp = await page.target().createCDPSession();
+  await cdp.send("Network.enable");
+  const latency = (ms) =>
+    cdp.send("Network.emulateNetworkConditions", {
+      offline: false,
+      latency: ms,
+      downloadThroughput: -1,
+      uploadThroughput: -1,
+    });
+  await latency(6000);
+
   // 1) 超时：3 秒必须中断，不能一直转圈
   const t0 = Date.now();
   await page.type("#chatInput", "测试超时");
   await page.click("#btnSend");
   await page.waitForFunction(
-    () => [...document.querySelectorAll(".msg.ai")].some((n) => /请求未完成|超时/.test(n.innerText)),
+    // 只认「请求未完成」前缀：模型回答里也可能出现「超时」二字，不能拿它当信号
+    () => [...document.querySelectorAll(".msg.ai")].some((n) => n.innerText.includes("请求未完成")),
     { timeout: 9000 }
   );
   const elapsed = (Date.now() - t0) / 1000;

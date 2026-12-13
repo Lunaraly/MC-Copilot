@@ -574,6 +574,8 @@ sudo systemctl restart mc-copilot
 > `--exclude '.venv/'` 不能省。少了它，`--delete` 会把虚拟环境删掉，服务直接起不来。
 > 第一次用 `--delete` 时先加 `-n` 空跑，确认不会删到意外文件。
 
+改过 `static/` 里的任何文件，必须同时改 `index.html`、`admin.html`、`login.html` 里的 `?v=` 版本号（三处保持一致）。不动这个参数，CDN 会继续按旧 URL 发缓存里那一份，代码更新了、用户拿到的还是旧 JS —— v1.8.6 就踩过这个坑。第 16 章的回归脚本会比对 `/api/health` 版本与首页引用的 `app.js` 版本，忘了改会直接报错。
+
 没有 rsync 时用 zip：
 
 ```bash
