@@ -1030,6 +1030,8 @@ node tests/e2e.js --offline
 
 退出码 `0` 全通过、`1` 有失败、`2` 缺浏览器或连不上实例，方便接进 CI。测试会写入一条诊断记忆和一个分享快照，按现有策略 1 天后自动清理。
 
+发版时记得同步两处版本：`main.py` 的 `app.version` 与 `static/app.js` 首行的 `前端 vX.Y.Z`。两边不一致时 `basic` 套件会直接失败，用来兜住「代码更新了但用户拿到旧 JS」这类问题。
+
 ---
 
 MIT License. 本项目与 Mojang / Microsoft 无关联。
