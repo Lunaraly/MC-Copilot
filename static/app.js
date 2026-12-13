@@ -832,7 +832,7 @@
       if (result) result.classList.remove("hidden");
       const sub = $("#dashSubline");
       if (sub) {
-        const days = r.retention_days || 7;
+        const days = r.retention_days || 1;
         sub.textContent += ` · ${days}天内记录`;
         const fmt = (ts) => {
           const d = new Date(ts * 1000);

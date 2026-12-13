@@ -2,7 +2,7 @@
 
 按匿名浏览器 ID 隔离：每个访客只能读到自己那份，互不可见。
 只存诊断结果（含少量证据行），不存日志原文；IP 落盘前脱敏。
-记录默认保留 7 天，过期由 load / save 和启动时的清理自动删除。
+记录默认保留 1 天，过期由 load / save 和启动时的清理自动删除。
 """
 from __future__ import annotations
 
@@ -31,8 +31,8 @@ def _int_env(name: str, default: int, lo: int, hi: int) -> int:
     return max(lo, min(hi, v))
 
 
-# 保留天数：默认 7 天，可用 ANALYSIS_RETENTION_DAYS 临时调整（1~90）
-MAX_AGE_DAYS = _int_env("ANALYSIS_RETENTION_DAYS", 7, 1, 90)
+# 保留天数：默认 1 天，可用 ANALYSIS_RETENTION_DAYS 临时调整（1~90）
+MAX_AGE_DAYS = _int_env("ANALYSIS_RETENTION_DAYS", 1, 1, 90)
 MAX_AGE = MAX_AGE_DAYS * 86400
 MAX_BYTES = 512 * 1024
 
