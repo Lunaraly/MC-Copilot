@@ -1,0 +1,12 @@
+{
+  "name": "mc-copilot-e2e",
+  "version": "1.0.0",
+  "private": true,
+  "description": "MC-Copilot 端到端回归：只用 puppeteer-core，复用系统已装的 Chromium",
+  "scripts": {
+    "test": "node e2e.js"
+  },
+  "dependencies": {
+    "puppeteer-core": "^23.11.1"
+  }
+}

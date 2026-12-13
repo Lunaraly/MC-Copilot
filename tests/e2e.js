@@ -1,0 +1,720 @@
+#!/usr/bin/env node
+/**
+ * MC-Copilot 端到端回归（发版前跑一遍）
+ *
+ * 用法：
+ *   npm --prefix tests install          # 只装 puppeteer-core，不下载 Chromium
+ *   BASE_URL=http://127.0.0.1:8010 APP_PASSWORD=测试密码 node tests/e2e.js
+ *
+ * 常用参数：
+ *   --base=http://127.0.0.1:8010   被测实例（默认本机 8010）
+ *   --only=desktop,mobile          只跑指定套件，逗号分隔
+ *   --shots=/tmp/mc-e2e            把每个视图截图存下来（失败时也有）
+ *   --offline                      跳过需要出网的探测用例
+ *   --timeout=120000               单个套件超时，毫秒
+ *
+ * 环境变量：
+ *   CHROME_PATH                    指定浏览器可执行文件（默认自动查找 chromium/chrome）
+ *   APP_PASSWORD                   后台密码；不提供则跳过后台套件
+ *
+ * 退出码：0 全部通过 / 1 有失败 / 2 环境不完整（找不到浏览器或实例连不上）
+ *
+ * 设计约定：
+ *   - 只依赖 puppeteer-core + Node 内置能力，不引入测试框架
+ *   - 只读为主：诊断会写一条本机记忆、分享会生成一个快照，都会在 1 天后自动清理
+ *   - 后台套件只做登录、展开面板、退出，绝不做改密码、删除数据等破坏性操作
+ */
+"use strict";
+
+const fs = require("fs");
+const path = require("path");
+const zlib = require("zlib");
+const { execFileSync } = require("child_process");
+
+/* ------------------------------------------------------------------ 配置 */
+
+const argv = process.argv.slice(2);
+const arg = (name, fallback) => {
+  const hit = argv.find((a) => a.startsWith(`--${name}=`));
+  return hit ? hit.slice(name.length + 3) : fallback;
+};
+const flag = (name) => argv.includes(`--${name}`);
+
+const BASE = arg("base", process.env.BASE_URL || "http://127.0.0.1:8010").replace(/\/+$/, "");
+const PASSWORD = process.env.APP_PASSWORD || "";
+const SHOT_DIR = arg("shots", "");
+const OFFLINE = flag("offline");
+const SUITE_TIMEOUT = Number(arg("timeout", process.env.E2E_TIMEOUT || 120000));
+const ONLY = arg("only", "")
+  .split(",")
+  .map((s) => s.trim())
+  .filter(Boolean);
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+function findChrome() {
+  const env = process.env.CHROME_PATH || process.env.PUPPETEER_EXECUTABLE_PATH;
+  if (env) return env;
+  const candidates = [
+    "/usr/bin/chromium",
+    "/usr/bin/chromium-browser",
+    "/usr/bin/google-chrome",
+    "/usr/bin/google-chrome-stable",
+    "/snap/bin/chromium",
+    "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+    "/Applications/Chromium.app/Contents/MacOS/Chromium",
+  ];
+  for (const p of candidates) if (fs.existsSync(p)) return p;
+  for (const bin of ["chromium", "chromium-browser", "google-chrome", "chrome"]) {
+    try {
+      const p = execFileSync("which", [bin], { encoding: "utf8" }).trim();
+      if (p) return p;
+    } catch (_) {
+      /* 没装就继续找下一个 */
+    }
+  }
+  return "";
+}
+
+/* ------------------------------------------------------------------ 断言 */
+
+function assert(cond, msg) {
+  if (!cond) throw new Error(msg);
+}
+
+function assertEqual(actual, expected, label) {
+  if (actual !== expected) throw new Error(`${label}：期望 ${JSON.stringify(expected)}，实际 ${JSON.stringify(actual)}`);
+}
+
+class Skip extends Error {}
+const skip = (reason) => {
+  throw new Skip(reason);
+};
+
+async function withTimeout(promise, ms, label) {
+  let timer;
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`${label} 超时（${ms}ms）`)), ms);
+  });
+  try {
+    return await Promise.race([promise, timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/* ------------------------------------------------------------------ 报告 */
+
+const report = { pass: 0, fail: 0, skip: 0, failures: [] };
+const COLOR = process.stdout.isTTY
+  ? { green: "\x1b[32m", red: "\x1b[31m", yellow: "\x1b[33m", dim: "\x1b[2m", reset: "\x1b[0m" }
+  : { green: "", red: "", yellow: "", dim: "", reset: "" };
+
+async function test(name, fn) {
+  const t0 = Date.now();
+  process.stdout.write(`  ${name} … `);
+  try {
+    await withTimeout(Promise.resolve().then(fn), SUITE_TIMEOUT, name);
+    report.pass += 1;
+    console.log(`${COLOR.green}PASS${COLOR.reset} ${COLOR.dim}${((Date.now() - t0) / 1000).toFixed(1)}s${COLOR.reset}`);
+  } catch (err) {
+    if (err instanceof Skip) {
+      report.skip += 1;
+      console.log(`${COLOR.yellow}SKIP${COLOR.reset} ${err.message}`);
+      return;
+    }
+    report.fail += 1;
+    report.failures.push({ name, message: err.message });
+    console.log(`${COLOR.red}FAIL${COLOR.reset}`);
+    console.log(`    ${COLOR.red}${err.message}${COLOR.reset}`);
+  }
+}
+
+/* ------------------------------------------------------------------ 页面 */
+
+async function newPage(browser, opts = {}) {
+  const page = await browser.newPage();
+  const { width = 1440, height = 900, mobile = false } = opts;
+  await page.setViewport({ width, height, isMobile: mobile, hasTouch: mobile, deviceScaleFactor: mobile ? 2 : 1 });
+  const errors = [];
+  const serverErrors = [];
+  page.on("pageerror", (e) => errors.push(`pageerror: ${e.message}`));
+  page.on("console", (m) => {
+    if (m.type() !== "error") return;
+    const text = m.text();
+    // 业务接口返回 4xx 时，浏览器也会打一条「Failed to load resource」，不是前端缺陷
+    if (/Failed to load resource/i.test(text)) return;
+    errors.push(`console: ${text.slice(0, 160)}`);
+  });
+  page.on("response", (r) => {
+    if (r.status() >= 500) serverErrors.push(`${r.status()} ${r.url()}`);
+  });
+  return {
+    page,
+    errors,
+    serverErrors,
+    reset() {
+      errors.length = 0;
+      serverErrors.length = 0;
+    },
+    assertClean(label) {
+      if (errors.length) throw new Error(`${label} 出现 JS 错误：${[...new Set(errors)].join(" | ")}`);
+      if (serverErrors.length) throw new Error(`${label} 出现 5xx：${[...new Set(serverErrors)].join(" | ")}`);
+    },
+  };
+}
+
+async function shot(page, name) {
+  if (!SHOT_DIR) return;
+  fs.mkdirSync(SHOT_DIR, { recursive: true });
+  await page.screenshot({ path: path.join(SHOT_DIR, `${name}.png`) });
+}
+
+/* ------------------------------------------------------------------ HTTP */
+
+async function http(pathname, opts = {}) {
+  const res = await fetch(BASE + pathname, { redirect: "manual", ...opts });
+  const text = await res.text();
+  let json = null;
+  try {
+    json = JSON.parse(text);
+  } catch (_) {
+    /* 非 JSON 响应保持 null */
+  }
+  return { res, status: res.status, text, json, headers: res.headers };
+}
+
+async function postJson(pathname, body, headers = {}) {
+  return http(pathname, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...headers },
+    body: JSON.stringify(body),
+  });
+}
+
+/* ------------------------------------------------------------------ 套件 */
+
+/** 健康检查、静态资源、未登录后台不可访问、安全响应头 */
+async function suiteBasic() {
+  const health = await http("/api/health");
+  assertEqual(health.status, 200, "/api/health 状态码");
+  assert(health.json && health.json.ok === true, "/api/health 未返回 ok:true");
+  assert(/^\d+\.\d+\.\d+$/.test(health.json.version || ""), `/api/health 版本号异常：${health.json && health.json.version}`);
+
+  const healthz = await http("/healthz");
+  assertEqual(healthz.status, 200, "/healthz 状态码");
+  assertEqual(healthz.text.trim(), "ok", "/healthz 内容");
+
+  const index = await http("/");
+  assertEqual(index.status, 200, "首页状态码");
+  assert(index.text.includes('id="pageTitle"'), "首页缺少 #pageTitle");
+  assert(index.text.includes("/static/app.js"), "首页未引用 app.js");
+
+  // 静态资源版本号必须全站一致，否则改完样式用户拿到的还是旧文件
+  const versions = [...index.text.matchAll(/\?v=([A-Za-z0-9_.-]+)/g)].map((m) => m[1]);
+  assert(versions.length > 0, "首页静态资源没有版本号");
+  const uniq = [...new Set(versions)];
+  assertEqual(uniq.length, 1, `静态资源版本号不一致：${uniq.join(" / ")}`);
+
+  const appJs = await http("/static/app.js");
+  assertEqual(appJs.status, 200, "/static/app.js 状态码");
+  assert(appJs.text.length > 50000, `/static/app.js 内容过短：${appJs.text.length} 字节`);
+
+  assertEqual((await http("/static/not-exist.js")).status, 404, "不存在的静态文件应 404");
+
+  const htmlCache = index.headers.get("cache-control") || "";
+  const host = new URL(BASE).hostname;
+  const isLocal = ["127.0.0.1", "localhost", "::1", "0.0.0.0"].includes(host);
+  // no-store 由 nginx 下发；直连 uvicorn 时没有这一层，本机跑不强制要求
+  if (!isLocal) assert(/no-store/.test(htmlCache), `首页缺少 no-store 缓存头：${htmlCache}`);
+
+  const nosniff = index.headers.get("x-content-type-options");
+  assertEqual(nosniff, "nosniff", "缺少 X-Content-Type-Options");
+  assertEqual(index.headers.get("x-frame-options"), "DENY", "缺少 X-Frame-Options");
+  assert(/default-src 'self'/.test(index.headers.get("content-security-policy") || ""), "缺少 CSP");
+
+  // 未登录访问后台：启用时 303 跳登录，未启用时 404 伪装，都不能直接 200
+  const admin = await http("/admin");
+  if (admin.status === 303) {
+    assert(/^\/login/.test(admin.headers.get("location") || ""), `后台跳转地址异常：${admin.headers.get("location")}`);
+  } else {
+    assertEqual(admin.status, 404, "未登录访问 /admin 应跳登录或 404");
+  }
+
+  const stats = await http("/api/admin/stats");
+  assert([401, 404].includes(stats.status), `未登录访问后台接口应 401/404，实际 ${stats.status}`);
+}
+
+/** 桌面端 12 个视图逐个切换 */
+async function suiteDesktop(browser) {
+  const { page, assertClean, reset } = await newPage(browser);
+  await page.goto(BASE + "/", { waitUntil: "networkidle2", timeout: 45000 });
+  reset();
+
+  const views = await page.$$eval(".nav-item[data-view]", (els) => els.map((e) => e.dataset.view));
+  assertEqual(views.length, 12, `桌面导航数量：${views.join(",")}`);
+
+  for (const view of views) {
+    reset();
+    await page.click(`.nav-item[data-view="${view}"]`);
+    await page.waitForFunction(
+      (v) => {
+        const sec = document.querySelector(`#view-${v}`);
+        return sec && getComputedStyle(sec).display !== "none";
+      },
+      { timeout: 8000 },
+      view
+    );
+    await sleep(350);
+    const info = await page.evaluate((v) => {
+      const sec = document.querySelector(`#view-${v}`);
+      return {
+        text: (sec.innerText || "").replace(/\s+/g, " ").trim().length,
+        overflow: document.documentElement.scrollWidth - window.innerWidth,
+        title: (document.querySelector("#pageTitle") || {}).textContent || "",
+      };
+    }, view);
+    assert(info.text > 40, `${view} 视图内容为空（${info.text} 字）`);
+    assert(info.title.trim().length > 0, `${view} 视图标题为空`);
+    assert(info.overflow <= 1, `${view} 出现横向溢出 ${info.overflow}px`);
+    assertClean(view);
+    await shot(page, `desktop-${view}`);
+  }
+  await page.close();
+}
+
+/** 移动端 390 / 320 宽度：无横向溢出、底部导航与功能面板可用 */
+async function suiteMobile(browser) {
+  for (const [w, h] of [
+    [390, 844],
+    [320, 640],
+  ]) {
+    const { page, assertClean, reset } = await newPage(browser, { width: w, height: h, mobile: true });
+    await page.goto(BASE + "/", { waitUntil: "networkidle2", timeout: 45000 });
+    reset();
+
+    await page.waitForSelector(".mtab-item[data-view]", { timeout: 8000 });
+    for (const view of ["dashboard", "logs", "chat", "ping"]) {
+      await page.click(`.mtab-item[data-view="${view}"]`);
+      await sleep(400);
+      const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+      assert(overflow <= 1, `${w}px ${view} 横向溢出 ${overflow}px`);
+      assertClean(`${w}px ${view}`);
+      await shot(page, `mobile-${w}-${view}`);
+    }
+
+    // 「全部功能」面板：打开、能列出全部视图、能从里面切视图
+    const openSheet = async () => {
+      const n = await page.$$eval(".mtab-item[data-more]", (els) => els.length);
+      assertEqual(n, 1, `「更多」按钮数量异常：${n}`);
+      await page.$eval(".mtab-item[data-more]", (el) => el.click());
+      await sleep(300);
+      const state = await page.evaluate(() => {
+        const s = document.querySelector("#msheet");
+        const more = document.querySelector(".mtab-item[data-more]");
+        const r = more ? more.getBoundingClientRect() : null;
+        const hit = r ? document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2) : null;
+        return {
+          cls: s ? s.className : "(无 #msheet)",
+          aria: more ? more.getAttribute("aria-expanded") : "(无 more)",
+          view: document.body.dataset.view,
+          scrollY: window.scrollY,
+          rect: r ? [Math.round(r.x), Math.round(r.y), Math.round(r.width), Math.round(r.height)] : null,
+          hit: hit ? `${hit.tagName}.${hit.className}` : null,
+        };
+      });
+      assert(/open/.test(state.cls), `功能面板未打开：${JSON.stringify(state)}`);
+    };
+    await openSheet();
+    const items = await page.$$eval("#msheet .msheet-item[data-view]", (els) => els.length);
+    assert(items >= 12, `${w}px 功能面板只列出 ${items} 个入口`);
+    const sheetOverflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+    assert(sheetOverflow <= 1, `${w}px 功能面板横向溢出 ${sheetOverflow}px`);
+    await shot(page, `mobile-${w}-sheet`);
+
+    for (const view of ["configcheck", "commands"]) {
+      await openSheet();
+      await page.click(`#msheet .msheet-item[data-view="${view}"]`);
+      await sleep(500);
+      const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+      assert(overflow <= 1, `${w}px ${view}（抽屉进入）横向溢出 ${overflow}px`);
+      assertClean(`${w}px ${view}`);
+    }
+
+    assertClean(`${w}px 全局`);
+    await page.close();
+  }
+}
+
+/** 诊断 → 结果 → 分享快照 */
+async function suiteDiag(browser) {
+  const { page, assertClean, reset } = await newPage(browser);
+  await page.goto(BASE + "/", { waitUntil: "networkidle2", timeout: 45000 });
+  reset();
+
+  await page.click('[data-sample="paper-lag"]');
+  await page.waitForFunction(() => {
+    const hint = document.querySelector("#analyzeHint");
+    return hint && !hint.hidden && document.body.dataset.view === "logs";
+  }, { timeout: 8000 });
+
+  const hintText = await page.$eval("#analyzeHint", (el) => el.textContent.trim());
+  assert(/正在/.test(hintText), `诊断阶段提示内容异常：${hintText}`);
+  await shot(page, "diag-hint");
+
+  await page.waitForFunction(() => document.querySelector("#analyzeHint").hidden === true, { timeout: 60000 });
+  const result = await page.evaluate(() => ({
+    issues: document.querySelectorAll("#logResult .issue").length,
+    score: (document.querySelector("#ringNum") || {}).textContent || "",
+    headline: (document.querySelector("#dashHeadline") || {}).textContent || "",
+  }));
+  assert(result.issues > 0, "诊断没有产出问题卡片");
+  assert(/^\d+$/.test(result.score), `评分未渲染：${result.score}`);
+  assert(result.headline.trim().length > 0, "缺少诊断结论");
+  assertClean("诊断");
+  await shot(page, "diag-result");
+
+  // 分享：生成、可访问、带 1 天有效期
+  await page.click("[data-share]");
+  await page.waitForFunction(() => {
+    const ready = document.querySelector("#shareReady");
+    return ready && !ready.hidden;
+  }, { timeout: 10000 });
+  const share = await page.evaluate(() => ({
+    url: document.querySelector("#shareUrl").value,
+    meta: document.querySelector("#shareMeta").textContent,
+  }));
+  assert(share.url.startsWith(BASE), `分享链接域名异常：${share.url}`);
+  assert(/1 天/.test(share.meta), `分享有效期文案异常：${share.meta}`);
+
+  const pageRes = await http(new URL(share.url).pathname);
+  assertEqual(pageRes.status, 200, "分享页状态码");
+  assert(/诊断|问题|Minecraft/.test(pageRes.text), "分享页内容不像是诊断报告");
+  const mdRes = await http(new URL(share.url).pathname + ".md");
+  assertEqual(mdRes.status, 200, "分享 Markdown 状态码");
+  assert(mdRes.text.length > 50, "分享 Markdown 内容过短");
+
+  assertClean("分享");
+  await page.close();
+}
+
+/** 聊天：正常回答 + 越界拦截 */
+async function suiteChat(browser) {
+  const { page, assertClean, reset } = await newPage(browser);
+  await page.goto(BASE + "/", { waitUntil: "networkidle2", timeout: 45000 });
+  reset();
+  await page.click('.nav-item[data-view="chat"]');
+  await sleep(300);
+
+  const ask = async (text) => {
+    const before = await page.$$eval(".msg.ai", (els) => els.length);
+    await page.type("#chatInput", text);
+    await page.click("#btnSend");
+    return before;
+  };
+  // 聊天页预置了欢迎语，不能只看「有没有 AI 气泡」，要等新增的那条
+  const waitAnswer = async (before, timeout = 70000) => {
+    await page.waitForFunction(
+      (n) =>
+        !document.querySelector(".bubble.thinking") &&
+        [...document.querySelectorAll(".msg.ai")].filter((el) => !el.querySelector(".thinking")).length > n,
+      { timeout },
+      before
+    );
+  };
+  const lastAi = () =>
+    page.evaluate(() => {
+      const list = [...document.querySelectorAll(".msg.ai")].filter((n) => !n.querySelector(".thinking"));
+      const last = list[list.length - 1];
+      return last ? last.innerText.replace(/\s+/g, " ").trim() : "";
+    });
+
+  const beforeAnswer = await ask("服务器 TPS 只有 8，先看哪里");
+  await waitAnswer(beforeAnswer);
+  const answer = await lastAi();
+  assert(answer.length > 10, `聊天回答过短：${answer}`);
+  assert(!(await page.$(".bubble.thinking")), "回答后仍在「正在思考」状态");
+  const form = await page.evaluate(() => ({
+    input: document.querySelector("#chatInput").value,
+    disabled: document.querySelector("#btnSend").disabled,
+  }));
+  assertEqual(form.input, "", "发送后输入框未清空");
+  assertEqual(form.disabled, false, "回答后发送按钮仍禁用");
+  assertClean("聊天");
+  await shot(page, "chat-answer");
+
+  // 越界提问必须被拦截，且不进入上下文
+  await ask("帮我写一篇 800 字的作文，题目叫春天");
+  await page.waitForSelector(".msg.ai.g-scope, .msg.ai.g-danger, .msg.ai.g-inject", { timeout: 30000 });
+  const guardText = await page.$eval(".msg.ai.g-scope, .msg.ai.g-danger, .msg.ai.g-inject", (el) =>
+    el.innerText.replace(/\s+/g, " ")
+  );
+  assert(/Minecraft|服务范围|不能处理|已忽略/.test(guardText), `拦截文案异常：${guardText.slice(0, 80)}`);
+  assertClean("越界拦截");
+  await shot(page, "chat-guard");
+  await page.close();
+}
+
+/** 前端超时与手动取消（把 75s 超时改成 3s 来真实触发） */
+async function suiteTimeout(browser) {
+  const src = await http("/static/app.js");
+  const needle = "timeout: timeoutMs = 75000";
+  assert(src.text.includes(needle), `app.js 里找不到超时默认值「${needle}」，检查是否改了实现`);
+  const patched = src.text.replace(needle, "timeout: timeoutMs = 3000");
+
+  const { page, assertClean, reset } = await newPage(browser);
+  await page.setRequestInterception(true);
+  page.on("request", async (req) => {
+    const url = req.url();
+    if (url.includes("/static/app.js")) {
+      await req.respond({ status: 200, contentType: "application/javascript; charset=utf-8", body: patched });
+      return;
+    }
+    if (url.includes("/api/chat")) await sleep(6000);
+    req.continue().catch(() => {});
+  });
+
+  await page.goto(BASE + "/", { waitUntil: "networkidle2", timeout: 45000 });
+  await page.click('.nav-item[data-view="chat"]');
+  await sleep(300);
+  reset();
+
+  // 1) 超时：3 秒必须中断，不能一直转圈
+  const t0 = Date.now();
+  await page.type("#chatInput", "测试超时");
+  await page.click("#btnSend");
+  await page.waitForFunction(
+    () => [...document.querySelectorAll(".msg.ai")].some((n) => /请求未完成|超时/.test(n.innerText)),
+    { timeout: 9000 }
+  );
+  const elapsed = (Date.now() - t0) / 1000;
+  assert(elapsed >= 2.5 && elapsed <= 6, `超时触发时间异常：${elapsed.toFixed(1)}s`);
+  const afterTimeout = await page.evaluate(() => ({
+    thinking: !!document.querySelector(".bubble.thinking"),
+    disabled: document.querySelector("#btnSend").disabled,
+  }));
+  assertEqual(afterTimeout.thinking, false, "超时后思考气泡未移除");
+  assertEqual(afterTimeout.disabled, false, "超时后发送按钮未恢复");
+  await shot(page, "timeout-triggered");
+
+  // 2) 手动取消：点「停止」立刻结束，不留半截回答
+  const before = await page.$$eval(".msg.ai", (els) => els.length);
+  await page.type("#chatInput", "测试取消");
+  await page.click("#btnSend");
+  await page.waitForSelector(".chat-stop", { timeout: 5000 });
+  await page.click(".chat-stop");
+  await page.waitForFunction(() => !document.querySelector(".bubble.thinking"), { timeout: 5000 });
+  const toast = await page.$eval("#toast", (el) => el.textContent || "").catch(() => "");
+  assert(/取消/.test(toast), `取消后提示异常：${toast}`);
+  const after = await page.$$eval(".msg.ai", (els) => els.length);
+  assertEqual(after, before, "取消后仍新增了回答气泡");
+  assertEqual(await page.$eval("#btnSend", (el) => el.disabled), false, "取消后发送按钮未恢复");
+  assertClean("超时/取消");
+  await page.close();
+}
+
+/** 上传边界：正常、体积、解压炸弹、文件数 */
+async function suiteUpload() {
+  const post = async (fd) => {
+    const res = await fetch(BASE + "/api/analyze", { method: "POST", body: fd, redirect: "manual" });
+    return { status: res.status, body: await res.json().catch(() => null) };
+  };
+
+  // 1) 2MB 粘贴内容要能过（曾因框架 1MB part 限制被 400 挡掉）
+  const normal = new FormData();
+  normal.append("text", "[12:00:00] [Server thread/WARN]: Can't keep up! Is the server overloaded?\n".repeat(22000));
+  const ok = await post(normal);
+  assertEqual(ok.status, 200, `2MB 日志应通过，实际 ${ok.status} ${JSON.stringify(ok.body).slice(0, 120)}`);
+  assert(Array.isArray(ok.body.issues), "诊断结果缺少 issues");
+  assert(ok.body.stats.lines > 1000, `解析行数异常：${ok.body.stats && ok.body.stats.lines}`);
+
+  // 2) gzip 炸弹必须被拦，且提示体积而不是格式
+  const bomb = new FormData();
+  bomb.append("files", new Blob([zlib.gzipSync(Buffer.alloc(70 * 1024 * 1024, "a"), { level: 1 })]), "bomb.log.gz");
+  const bombRes = await post(bomb);
+  assertEqual(bombRes.status, 413, `70MB 炸弹应 413，实际 ${bombRes.status}`);
+  assert(/64MB|解压后/.test(bombRes.body.detail || ""), `炸弹提示不准确：${bombRes.body.detail}`);
+
+  // 3) 文件数超限要说「文件太多」，不能说「格式异常」
+  const many = new FormData();
+  for (let i = 0; i < 55; i++) {
+    many.append("files", new Blob([`[12:00:00] [Server thread/INFO]: line ${i}\n`]), `part-${i}.log`);
+  }
+  const manyRes = await post(many);
+  assertEqual(manyRes.status, 400, `55 个文件应 400，实际 ${manyRes.status}`);
+  assert(/50 个文件/.test(manyRes.body.detail || ""), `文件数提示不准确：${manyRes.body.detail}`);
+
+  // 4) 单次原始体积超限
+  const huge = new FormData();
+  huge.append("files", new Blob([Buffer.alloc(13 * 1024 * 1024, 0x41)]), "huge.log");
+  const hugeRes = await post(huge);
+  assertEqual(hugeRes.status, 413, `13MB 应 413，实际 ${hugeRes.status}`);
+  assert(/12MB/.test(hugeRes.body.detail || ""), `体积提示不准确：${hugeRes.body.detail}`);
+
+  // 5) 配置体检：超过 4MB 的单个配置文件
+  const cfg = new FormData();
+  cfg.append("files", new Blob([Buffer.alloc(5 * 1024 * 1024, 0x41)]), "server.properties");
+  const cfgRes = await fetch(BASE + "/api/config/check", { method: "POST", body: cfg });
+  const cfgBody = await cfgRes.json().catch(() => null);
+  assertEqual(cfgRes.status, 413, `5MB 配置应 413，实际 ${cfgRes.status}`);
+  assert(/1MB|4MB/.test((cfgBody && cfgBody.detail) || ""), `配置体积提示不准确：${cfgBody && cfgBody.detail}`);
+}
+
+/** 服务器探测：内网拦截、真实服务器、缓存 */
+async function suiteProbe() {
+  if (OFFLINE) skip("--offline 跳过出网用例");
+
+  const privateRes = await http("/api/ping", {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: "host=127.0.0.1&port=25565",
+  });
+  assertEqual(privateRes.status, 400, `内网地址应 400，实际 ${privateRes.status}`);
+  assert(/内网|本机/.test((privateRes.json && privateRes.json.detail) || ""), `内网提示异常：${privateRes.text.slice(0, 120)}`);
+
+  const t0 = Date.now();
+  const publicRes = await http("/api/ping", {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: "host=mc.hypixel.net&port=25565",
+  });
+  const first = Date.now() - t0;
+  if (publicRes.status !== 200) {
+    // 出网被限制时不要误报成站点缺陷
+    skip(`探测出网不可用（${publicRes.status}）：${publicRes.text.slice(0, 100)}`);
+  }
+  assertEqual(publicRes.json.online, true, "公开服务器应在线");
+  assert(publicRes.json.players && publicRes.json.players.online > 0, "在线人数未返回");
+  assert((publicRes.json.motd || "").length > 0, "MOTD 未返回");
+
+  const t1 = Date.now();
+  const cached = await http("/api/ping", {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: "host=mc.hypixel.net&port=25565",
+  });
+  const second = Date.now() - t1;
+  assertEqual(cached.status, 200, "缓存请求状态码");
+  assert(second < Math.max(300, first / 2), `30 秒缓存未生效：首次 ${first}ms，第二次 ${second}ms`);
+}
+
+/** 后台：登录、面板展开、退出（不做任何写操作） */
+async function suiteAdmin(browser) {
+  if (!PASSWORD) skip("未提供 APP_PASSWORD，跳过后台用例");
+
+  const wrong = await postJson("/api/login", { password: "e2e-definitely-wrong" });
+  assertEqual(wrong.status, 401, `错误密码应 401，实际 ${wrong.status}`);
+
+  const { page, assertClean, reset } = await newPage(browser);
+  await page.goto(BASE + "/login", { waitUntil: "networkidle2", timeout: 45000 });
+  reset();
+  const loginStatus = await page.evaluate(() => document.querySelector("form") ? 200 : 404);
+  if (loginStatus === 404) skip("后台未启用（/login 不存在）");
+
+  await page.type('input[type="password"]', PASSWORD);
+  await page.keyboard.press("Enter");
+  await page.waitForFunction(() => location.pathname === "/admin", { timeout: 15000 });
+  await page.waitForSelector(".acc-head", { timeout: 10000 });
+
+  // 展开所有折叠面板，确认内容能正常渲染
+  const groups = await page.$$(".acc-head");
+  for (const g of groups) {
+    await g.click().catch(() => {});
+    await sleep(120);
+  }
+  await sleep(400);
+  const info = await page.evaluate(() => ({
+    text: (document.body.innerText || "").replace(/\s+/g, " ").trim().length,
+    overflow: document.documentElement.scrollWidth - window.innerWidth,
+  }));
+  assert(info.text > 400, `后台内容为空（${info.text} 字）`);
+  assert(info.overflow <= 1, `后台出现横向溢出 ${info.overflow}px`);
+  assertClean("后台");
+  await shot(page, "admin");
+
+  const stats = await http("/api/admin/stats", { headers: { Cookie: await getCookie(page) } });
+  assertEqual(stats.status, 200, "登录后后台接口状态码");
+
+  await page.evaluate(() => fetch("/api/logout", { method: "POST" }));
+  await sleep(300);
+  const after = await http("/api/admin/stats", { headers: { Cookie: await getCookie(page) } });
+  assert([401, 403].includes(after.status), `退出后后台接口应 401/403，实际 ${after.status}`);
+  await page.close();
+}
+
+async function getCookie(page) {
+  const cookies = await page.cookies();
+  return cookies.map((c) => `${c.name}=${c.value}`).join("; ");
+}
+
+/* ------------------------------------------------------------------ 入口 */
+
+(async () => {
+  console.log(`\nMC-Copilot e2e · ${BASE}${OFFLINE ? " · offline" : ""}\n`);
+
+  // 先确认实例可达，避免一屏网络错误
+  try {
+    const res = await fetch(`${BASE}/api/health`);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  } catch (err) {
+    console.error(`${COLOR.red}无法连接实例 ${BASE}：${err.message}${COLOR.reset}`);
+    console.error("先启动服务，或通过 --base= 指定地址。\n");
+    process.exit(2);
+  }
+
+  const chrome = findChrome();
+  if (!chrome) {
+    console.error(`${COLOR.red}找不到 Chromium/Chrome${COLOR.reset}，请安装浏览器或设置 CHROME_PATH。\n`);
+    process.exit(2);
+  }
+
+  let puppeteer;
+  try {
+    puppeteer = require("puppeteer-core");
+  } catch (_) {
+    console.error(`${COLOR.red}缺少 puppeteer-core${COLOR.reset}，先执行：npm --prefix tests install\n`);
+    process.exit(2);
+  }
+
+  const browser = await puppeteer.launch({
+    executablePath: chrome,
+    headless: "new",
+    args: ["--no-sandbox", "--disable-dev-shm-usage", "--disable-gpu"],
+  });
+
+  const suites = [
+    ["basic", "基础：健康检查与静态资源", () => suiteBasic()],
+    ["desktop", "桌面：12 个视图", () => suiteDesktop(browser)],
+    ["mobile", "移动：390 / 320 宽度", () => suiteMobile(browser)],
+    ["diag", "诊断与分享", () => suiteDiag(browser)],
+    ["chat", "聊天与越界拦截", () => suiteChat(browser)],
+    ["timeout", "超时与手动取消", () => suiteTimeout(browser)],
+    ["upload", "上传边界", () => suiteUpload()],
+    ["probe", "服务器探测", () => suiteProbe()],
+    ["admin", "后台登录与面板", () => suiteAdmin(browser)],
+  ];
+
+  for (const [id, name, run] of suites) {
+    if (ONLY.length && !ONLY.includes(id)) continue;
+    console.log(`${COLOR.dim}[${id}]${COLOR.reset} ${name}`);
+    await test(name, run);
+    console.log("");
+  }
+
+  await browser.close();
+
+  const total = report.pass + report.fail + report.skip;
+  console.log(
+    `${report.fail ? COLOR.red : COLOR.green}${report.pass}/${total} 通过${COLOR.reset}` +
+      (report.skip ? `，${report.skip} 跳过` : "") +
+      (report.fail ? `，${report.fail} 失败` : "")
+  );
+  if (report.fail) {
+    for (const f of report.failures) console.log(`  - ${f.name}：${f.message}`);
+  }
+  console.log("");
+  process.exit(report.fail ? 1 : 0);
+})().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});

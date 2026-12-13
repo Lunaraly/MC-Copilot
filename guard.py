@@ -350,7 +350,10 @@ def check(text: str, history: Iterable[dict[str, Any]] | None = None) -> Verdict
 
     score, _ = _signals(raw, flat)
     strong = score >= 2
-    if score == 0 and _carried(history):
+    # 只有「那怎么办」这类短追问才借上文放行。
+    # 之前只要上文出现过 MC 词就把任何新问题都当成范围内，
+    # 先问一句 TPS、再问「帮我写论文」也能绕过去。
+    if score == 0 and _is_followup(flat) and _carried(history):
         score = 1
 
     # 明显越界的意图：只要没有明确的 Minecraft 信号就直接拒

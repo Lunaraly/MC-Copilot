@@ -22,3 +22,7 @@ venv/
 Thumbs.db
 .idea/
 .vscode/
+
+# 回归测试的依赖与截图
+tests/node_modules/
+tests/.artifacts/

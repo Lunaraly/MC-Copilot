@@ -27,6 +27,7 @@
 13. [上线安全清单](#13-上线安全清单)
 14. [卸载](#14-卸载)
 15. [目录与数据说明](#15-目录与数据说明)
+16. [回归测试（发版前）](#16-回归测试发版前)
 
 ---
 
@@ -964,10 +965,11 @@ sudo nginx -t && sudo systemctl reload nginx
 ├── static/              # 前端，原生 JS，无构建步骤
 ├── samples/             # 三份示例日志 + Spark 样例
 ├── deploy/              # systemd 单元、Nginx 示例、install.sh
+├── tests/               # 端到端回归（发版前跑，见第 16 章）
 ├── Dockerfile
 ├── requirements.txt
 └── data/                # 运行期数据，700，不随代码更新
-    ├── admin.json       # 后台密码哈希（加盐 HMAC）
+    ├── admin.json       # 后台密码哈希（PBKDF2-SHA256 加盐）
     ├── settings.json    # AI 配置
     ├── site.json        # 站点品牌与备案
     ├── uploads/         # 上传的图标
@@ -986,6 +988,45 @@ location = /api/openapi.json { return 404; }
 ```
 
 改完 `sudo nginx -t && sudo systemctl reload nginx`。
+
+---
+
+## 16. 回归测试（发版前）
+
+改完代码先跑一遍端到端检查，比手工点页面可靠。脚本在 `tests/e2e.js`，单文件、不依赖测试框架，只用 `puppeteer-core` 驱动系统里已经装好的 Chromium。
+
+```bash
+# 1) 只装驱动，不下载浏览器（复用系统的 chromium / chrome）
+npm --prefix tests install
+
+# 2) 找一个空闲实例跑，别直接打线上
+APP_PASSWORD=你的测试密码 PORT=8010 ./run.sh &
+APP_PASSWORD=你的测试密码 node tests/e2e.js
+
+# 3) 线上冒烟（后台密码用线上的）
+BASE_URL=https://www.lunaraly.com APP_PASSWORD=线上密码 node tests/e2e.js
+
+# 4) 只跑其中几组 / 存截图 / 没有外网
+node tests/e2e.js --only=desktop,mobile
+node tests/e2e.js --shots=/tmp/mc-e2e
+node tests/e2e.js --offline
+```
+
+覆盖范围：
+
+| 套件 | 检查内容 |
+|---|---|
+| `basic` | 健康检查、静态资源版本号一致、HTML 缓存头、安全响应头、未登录后台不可访问 |
+| `desktop` | 12 个视图逐个切换：可见、有内容、无横向溢出、无 JS 错误与 5xx |
+| `mobile` | 390 / 320 宽度 × 主要视图与抽屉入口，横向溢出必须为 0 |
+| `diag` | 示例诊断：阶段提示 → 问题卡片 → 评分；生成分享链接并验证可访问、1 天有效 |
+| `chat` | 真实链路回答；越界提问必须被拦截（`.g-scope`） |
+| `timeout` | 把前端 75 秒超时临时改成 3 秒 + 延迟接口，验证中断、按钮恢复；「停止」按钮取消本轮 |
+| `upload` | 2MB 粘贴通过、13MB / 70MB 解压炸弹 413、55 个文件提示「最多 50 个」 |
+| `probe` | 内网地址拒绝、公开服务器在线、30 秒缓存命中 |
+| `admin` | 错误密码 401、登录、面板展开、退出后接口 401（不写任何数据） |
+
+退出码 `0` 全通过、`1` 有失败、`2` 缺浏览器或连不上实例，方便接进 CI。测试会写入一条诊断记忆和一个分享快照，按现有策略 1 天后自动清理。
 
 ---
 

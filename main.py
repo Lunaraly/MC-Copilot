@@ -64,7 +64,7 @@ async def _lifespan(_app: FastAPI):
 
 app = FastAPI(
     title="MC Copilot",
-    version="1.8.6",
+    version="1.8.7",
     docs_url="/api/docs",
     redoc_url=None,
     lifespan=_lifespan,
@@ -502,6 +502,22 @@ def _gunzip_limited(raw: bytes, limit: int, name: str) -> bytes:
     return bytes(out)
 
 
+def _multipart_error(exc: Exception, max_files: int, too_big: str) -> HTTPException:
+    """把 Starlette 的 multipart 异常翻译成能看懂的中文。
+
+    框架对「文件太多」「体积超限」「结构损坏」抛的都是同一个 MultiPartException，
+    只能按 message 区分：以前不区分，51 个文件会被说成「格式异常」。
+    """
+    msg = str(exc).lower()
+    if "size" in msg:
+        return HTTPException(413, too_big)
+    if "too many files" in msg or "maximum number of files" in msg:
+        return HTTPException(400, f"一次最多上传 {max_files} 个文件，请合并后再试")
+    if "too many fields" in msg or "maximum number of fields" in msg:
+        return HTTPException(400, "表单字段过多，请刷新页面后重试")
+    return HTTPException(400, "上传内容格式异常，请刷新页面后重试")
+
+
 @app.post("/api/analyze")
 async def analyze_logs(
     request: Request,
@@ -517,10 +533,8 @@ async def analyze_logs(
             max_part_size=MAX_UPLOAD_UNPACKED,
         )
     except Exception as exc:  # noqa: BLE001  超限时 Starlette 抛 MultiPartException
-        # 体积超限和表单结构异常要分开提示，否则「文件太多」会被说成「文件太大」
-        if "size" in str(exc).lower():
-            raise HTTPException(413, "日志体积超过限制，请只上传出问题的时间段")
-        raise HTTPException(400, "上传内容格式异常，请刷新页面后重试")
+        # 体积、文件数、结构异常要分开提示，否则「文件太多」会被说成「格式错误」
+        raise _multipart_error(exc, 50, "日志体积超过限制，请只上传出问题的时间段")
 
     # request.form() 解析出的是 Starlette 基类对象，不是 FastAPI 的子类，必须按基类判断
     files = [f for f in form.getlist("files") if isinstance(f, FormUploadFile)]
@@ -1086,9 +1100,7 @@ async def config_check(request: Request) -> dict[str, Any]:
             max_part_size=MAX_CONFIG_BYTES * 4,
         )
     except Exception as exc:  # noqa: BLE001
-        if "size" in str(exc).lower():
-            raise HTTPException(413, "单个文件超过 4MB，请只上传配置文件本身")
-        raise HTTPException(400, "上传内容格式异常，请刷新页面后重试")
+        raise _multipart_error(exc, MAX_CONFIG_FILES + 2, "单个文件超过 4MB，请只上传配置文件本身")
 
     files = [f for f in form.getlist("files") if isinstance(f, FormUploadFile)]
     paste = form.get("paste") if isinstance(form.get("paste"), str) else ""
