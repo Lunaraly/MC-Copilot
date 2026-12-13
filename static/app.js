@@ -694,8 +694,8 @@
       const fmt = isNaN(d.getTime()) ? "" :
         `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
       $("#shareMeta").textContent = fmt
-        ? `只读页面 · ${r.retention_days || 7} 天后（${fmt}）自动失效`
-        : `只读页面 · ${r.retention_days || 7} 天后自动失效`;
+        ? `只读页面 · ${r.retention_days || 1} 天后（${fmt}）自动失效`
+        : `只读页面 · ${r.retention_days || 1} 天后自动失效`;
       loading.hidden = true;
       ready.hidden = false;
       // 桌面端剪贴板一般可用，直接复制省一步；失败不提示，用户可手动点复制

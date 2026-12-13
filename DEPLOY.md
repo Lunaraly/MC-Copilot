@@ -61,7 +61,7 @@
 | 被拦截的对话（IP 只留前两段） | `data/audit/` | 30 天 |
 | 访问与使用统计（不存 IP、不存完整提问） | `data/stats/` | 180 天 |
 | 访客意见反馈（含脱敏 IP、可选联系方式） | `data/feedback.json` | 90 天 / 500 条 |
-| 主动生成的分享快照（诊断摘要，含少量日志片段） | `data/shares/` | 7 天 / 1000 份 |
+| 主动生成的分享快照（诊断摘要，含少量日志片段） | `data/shares/` | 1 天 / 1000 份 |
 
 ---
 
@@ -734,7 +734,7 @@ systemctl --failed
 | 反馈 | 每次提交 | 500 条 | 90 天 |
 | 审计 | 每次记录 | 4 MB / 天 | 30 天 |
 | 统计 | 每次上报 | 8 MB / 天 | 180 天 |
-| 分享快照 | 每次生成 | 1000 份 | 7 天 |
+| 分享快照 | 每次生成 | 1000 份 | 1 天 |
 
 服务启动时会整体扫一遍过期文件，运行中也会顺手清理。
 
@@ -893,7 +893,7 @@ sudo du -sh /opt/mc-copilot/data/* /var/backups/mc-copilot 2>/dev/null
 | `/var/log/journal` | 安装后已限制在 500MB 内 | `sudo journalctl --vacuum-size=200M` |
 | `/var/backups/mc-copilot` | 7 份 × 数据体积 | 调小 `KEEP`，或把 `BACKUP_DIR` 换到大盘 |
 | `data/audit` `data/stats` | 每天几十 KB | 有人在刷接口，看后台审计的拦截量与来源，调低 `RATE_LIMIT_PER_MIN` |
-| `data/shares` | 每份几 KB，上限 1000 | 正常，7 天自动过期 |
+| `data/shares` | 每份几 KB，上限 1000 | 正常，1 天自动过期 |
 | `/var/log/nginx` | logrotate 保留 14 天 | 确认 `logrotate.timer` 在跑 |
 
 如果 `journalctl --disk-usage` 仍然远大于 500MB，说明配置没被读到，检查 `/etc/systemd/journald.conf.d/mc-copilot.conf` 是否存在、然后 `sudo systemctl restart systemd-journald`。

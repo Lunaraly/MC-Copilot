@@ -2,7 +2,7 @@
 
 把访客「最近一次诊断」固化成一个只读页面，方便贴到群里求助：
   · 链接 ID 随机（12 位十六进制），不可枚举
-  · 默认 7 天过期，过期文件由 load / create / 启动清理三处兜底删除
+  · 默认 1 天过期，过期文件由 load / create / 启动清理三处兜底删除
   · 页面是服务端渲染的纯 HTML，不依赖 JS，任何设备与聊天软件的内置浏览器都能直接看
   · 带 noindex 与严格 CSP，不会被搜索引擎收录，也不允许执行脚本
 
@@ -37,7 +37,7 @@ def _int_env(name: str, default: int, lo: int, hi: int) -> int:
     return max(lo, min(hi, v))
 
 
-TTL_DAYS = _int_env("SHARE_RETENTION_DAYS", 7, 1, 30)
+TTL_DAYS = _int_env("SHARE_RETENTION_DAYS", 1, 1, 30)
 TTL = TTL_DAYS * 86400
 # 目录上限，超出按最早创建淘汰（防有人反复点分享把磁盘写满）
 MAX_FILES = _int_env("SHARE_MAX_FILES", 1000, 20, 20000)
