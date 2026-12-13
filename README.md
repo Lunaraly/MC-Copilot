@@ -17,7 +17,7 @@
 | **健康评分** | 按问题严重度加权计算 0–100 分，分级为 健康 / 良好 / 需关注 / 风险 / 危险，附 Markdown 报告导出 |
 | **负载时间线** | 提取 `Can't keep up` 与 `A single server tick took` 事件，绘制掉刻柱状图与事件流 |
 | **AI 助手** | 内置 30 篇运维知识库（TPS 优化、内存、模组冲突、权限、备份、安全、群组服…），对话自动引用最近一次日志诊断结论；可切换到大模型 |
-| **服务器状态** | 真实 Minecraft Server List Ping 协议握手，读取 MOTD（含颜色）、在线人数、版本、延迟、图标；失败时给出分层排查提示 |
+| **服务器状态** | 真实 Minecraft Server List Ping 协议握手，读取 MOTD（含颜色）、在线人数、版本、延迟、图标；自动解析 `_minecraft._tcp` SRV、双栈逐个尝试、30 秒缓存；失败时给出分层排查提示 |
 | **配置生成** | 按场景（生存 / 创造 / RPG / 模组 / 群组子服）生成完整 `server.properties`，附风险提示 |
 | **开服体检** | 解析 `server.properties` / Paper / Spigot / Bukkit 配置，给健康分与安全分：正版验证、白名单、RCON、Query、聊天签名单独成项 |
 | **启动参数** | 按内存自动适配 Aikar's Flags，生成 `start.sh` / `start.bat` |
@@ -81,10 +81,11 @@ Key 只写入本机 `data/settings.json`，不会上传到其他位置。未配�
 | `APP_PASSWORD` | 空 | 后台密码**初始值**。设为任意强密码后即可登录 `/admin`；后台改过密码后以 `data/admin.json` 为准 |
 | `ADMIN_ENABLED` | `1` | `0` 时 `/admin`、`/login` 与后台接口全部 404，前台不受影响 |
 | `ALLOW_PRIVATE_PING` | `0` | 设为 `1` 才允许探测 127.0.0.1 / 内网地址，默认关闭以防被当作内网扫描器 |
+| `PING_RATE_PER_MIN` | `10` | 单 IP 每分钟探测次数，单独限流（每次最长占 4 秒） |
 | `RATE_LIMIT_PER_MIN` | `60` | 单 IP 每分钟请求数，按接口分桶 |
 | `CHAT_RATE_PER_MIN` | `15` | 单 IP 每分钟 AI 对话上限，单独限制以控住费用 |
 | `FEEDBACK_RATE_PER_MIN` | `5` | 单 IP 每分钟可提交的反馈条数 |
-| `ANALYSIS_RETENTION_DAYS` | `7` | 「上次诊断」记忆的保留天数（1~90），到期自动清除 |
+| `ANALYSIS_RETENTION_DAYS` | `1` | 「上次诊断」记忆的保留天数（1~90），到期自动清除 |
 | `ANALYSIS_MAX_FILES` | `2000` | 记忆文件数量上限，超出按最久未更新淘汰 |
 | `FEEDBACK_RETENTION_DAYS` | `90` | 访客反馈保留天数（1~3650） |
 | `FEEDBACK_MAX_ITEMS` | `500` | 反馈条数上限，超出按时间淘汰 |
@@ -92,7 +93,7 @@ Key 只写入本机 `data/settings.json`，不会上传到其他位置。未配�
 | `STATS_RETENTION_DAYS` | `180` | 访问统计保留天数（1~3650），按天分文件 |
 | `GUARD_STRIKE_MAX` | `6` | 同一 IP 在窗口内被拦截多少次后临时静默 |
 | `GUARD_STRIKE_WINDOW` | `600` | 统计窗口（秒），超过次数后限制 10 分钟 |
-| `SHARE_RETENTION_DAYS` | `7` | 诊断分享链接的有效天数（1~30），到期自动删除 |
+| `SHARE_RETENTION_DAYS` | `1` | 诊断分享链接的有效天数（1~30），到期自动删除 |
 | `SHARE_MAX_FILES` | `1000` | 分享快照数量上限，超出按最早创建淘汰 |
 | `SHARE_RATE_PER_MIN` | `10` | 单 IP 每分钟可生成的分享链接数 |
 
@@ -229,7 +230,7 @@ AI 对话默认只回答《我的世界》相关问题，判定分三层，全�
 ## 已知边界
 
 - 规则库覆盖**已知模式**，未收录的报错不会被识别；此时用 AI 助手补充。
-- SLP 探测不支持 SRV 记录自动解析，填域名时请确认解析指向正确；带 SRV 的域名直接填域名即可（由系统解析器处理 A/AAAA）。
+- SLP 探测会自动查询 `_minecraft._tcp` 的 SRV 记录（仅标准端口 25565），带 SRV 的域名直接填域名即可；显式写了端口则按填写的端口连接。
 - 单文件上限 12MB，支持 `.log` / `.txt` / `.gz`（自动解压）。
 - 服务器图标只处理 PNG：客户端本身不认 JPG / WebP / SVG，工具不做格式转换。
 - MOTD 预览按近似像素字体排版，与客户端实际渲染会有细微宽度差异；超过约 55 字会被客户端截断，页面会提前提示。

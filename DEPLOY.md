@@ -225,10 +225,12 @@ APP_PASSWORD=换成你的强密码
 ADMIN_ENABLED=1
 # 1 = 允许探测内网地址；公网机器保持 0，否则会变成内网扫描器
 ALLOW_PRIVATE_PING=0
-# 单 IP 每分钟请求上限；AI 对话另有 CHAT_RATE_PER_MIN
+# 单 IP 每分钟请求上限；AI 对话、探测另有独立配额
 RATE_LIMIT_PER_MIN=60
+# 探测要出网且最长 4 秒，单独限流
+PING_RATE_PER_MIN=10
 # 诊断记忆保留天数
-ANALYSIS_RETENTION_DAYS=7
+ANALYSIS_RETENTION_DAYS=1
 ANALYSIS_MAX_FILES=2000
 ENV
 sudo chmod 600 /etc/mc-copilot.env
@@ -515,6 +517,7 @@ TNT、红石陷阱、模组武器、火药这类词在 MC 语境下自动放行�
 | `ADMIN_ENABLED` | `1` | `0` 时 `/admin`、`/login` 与后台接口全部 404，前台照常 |
 | `ALLOW_PRIVATE_PING` | `0` | `1` 才允许探测 `127.0.0.1` / 内网，公网机器保持 `0` |
 | `RATE_LIMIT_PER_MIN` | `60` | 单 IP 每分钟请求上限（按接口分桶，互不挤占） |
+| `PING_RATE_PER_MIN` | `10` | 单 IP 每分钟服务器探测次数（每次最长占 4 秒，单独限流） |
 | `CHAT_RATE_PER_MIN` | `15` | 单 IP 每分钟 AI 对话上限，单独限制以控住费用 |
 | `FEEDBACK_RATE_PER_MIN` | `5` | 单 IP 每分钟可提交反馈条数 |
 | `ANALYSIS_RETENTION_DAYS` | `7` | 诊断记忆保留天数（1~90） |

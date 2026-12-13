@@ -42,6 +42,8 @@ SAMPLES_DIR = os.path.join(BASE_DIR, "samples")
 APP_PASSWORD = os.environ.get("APP_PASSWORD", "")
 ALLOW_PRIVATE_PING = os.environ.get("ALLOW_PRIVATE_PING", "0") == "1"
 RATE_LIMIT_PER_MIN = int(os.environ.get("RATE_LIMIT_PER_MIN", "60"))
+# 探测要出网且最长占 4 秒，单独限流，避免挤占其他接口
+PING_RATE_PER_MIN = int(os.environ.get("PING_RATE_PER_MIN", "10"))
 
 @asynccontextmanager
 async def _lifespan(_app: FastAPI):
@@ -56,13 +58,11 @@ async def _lifespan(_app: FastAPI):
 
 app = FastAPI(
     title="MC Copilot",
-    version="1.8.2",
+    version="1.8.3",
     docs_url="/api/docs",
     redoc_url=None,
     lifespan=_lifespan,
 )
-
-RATE_LIMIT_PER_MIN = int(os.environ.get("RATE_LIMIT_PER_MIN", "60"))
 
 SESSION_COOKIE = "mc_session"
 _SESSION_SECRET: bytes | None = None
@@ -231,6 +231,9 @@ async def guard(request: Request, call_next):
         elif path == "/api/share":
             limit = SHARE_RATE_PER_MIN
             bucket_key = ip + "|share"
+        elif path == "/api/ping":
+            limit = PING_RATE_PER_MIN
+            bucket_key = ip + "|ping"
         else:
             limit = RATE_LIMIT_PER_MIN
             bucket_key = ip + "|api"
@@ -731,13 +734,23 @@ async def server_ping(request: Request, host: str = Form(...), port: int = Form(
         raise HTTPException(400, "地址不合法")
     if not (0 < port < 65536):
         raise HTTPException(400, "端口范围应为 1-65535")
-    if not ALLOW_PRIVATE_PING and _is_private_host(host):
+    if not ALLOW_PRIVATE_PING and _blocked_ip(host):
         raise HTTPException(
             400,
             "出于安全考虑，默认禁止探测内网/本机地址（防止被用作内网扫描）。"
             "如确需探测本机服务，请设置环境变量 ALLOW_PRIVATE_PING=1 后重启。",
         )
-    res = mcping.ping(host, port)
+    # 同步 socket 握手最长 4 秒，放线程池，别堵事件循环
+    try:
+        res = await run_in_threadpool(
+            mcping.ping, host, port, mcping.DEFAULT_TIMEOUT,
+            None if ALLOW_PRIVATE_PING else _blocked_ip,
+        )
+    except mcping.PrivateTargetError:
+        raise HTTPException(
+            400,
+            "目标域名解析到了内网地址，已拒绝探测。如确需探测，请设置 ALLOW_PRIVATE_PING=1。",
+        )
     stats.log(
         "ping",
         request.headers.get("x-client-id", ""),
