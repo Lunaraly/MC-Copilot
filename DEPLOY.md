@@ -229,6 +229,8 @@ ALLOW_PRIVATE_PING=0
 RATE_LIMIT_PER_MIN=60
 # 探测要出网且最长 4 秒，单独限流
 PING_RATE_PER_MIN=10
+# 密码哈希轮数，默认 20 万
+PBKDF2_ROUNDS=200000
 # 诊断记忆保留天数
 ANALYSIS_RETENTION_DAYS=1
 ANALYSIS_MAX_FILES=2000
@@ -500,7 +502,9 @@ TNT、红石陷阱、模组武器、火药这类词在 MC 语境下自动放行�
 
 ### 7.6 管理密码
 
-输入当前密码 + 新密码（≥ 8 位），立即生效，写入 `data/admin.json`（加盐 HMAC-SHA256，非明文）。**它优先于** `/etc/mc-copilot.env` 里的 `APP_PASSWORD`。
+输入当前密码 + 新密码（≥ 8 位），立即生效，写入 `data/admin.json`（PBKDF2-SHA256 20 万轮加盐，非明文）。**它优先于** `/etc/mc-copilot.env` 里的 `APP_PASSWORD`。
+
+> 早期版本写入的是单轮 HMAC-SHA256。升级后首次登录成功时会自动改写为 PBKDF2，无需手工迁移；老文件在升级前仍可正常登录。
 
 登录状态用 HttpOnly Cookie，默认 12 小时，勾「保持登录」延长到 30 天；同 IP 连续输错 5 次锁 5 分钟。Cookie 的 `Secure` 属性根据 `X-Forwarded-Proto` 自动判断，所以 Nginx 一定要传这个头，否则 HTTPS 下可能登录不上。
 
@@ -518,6 +522,7 @@ TNT、红石陷阱、模组武器、火药这类词在 MC 语境下自动放行�
 | `ALLOW_PRIVATE_PING` | `0` | `1` 才允许探测 `127.0.0.1` / 内网，公网机器保持 `0` |
 | `RATE_LIMIT_PER_MIN` | `60` | 单 IP 每分钟请求上限（按接口分桶，互不挤占） |
 | `PING_RATE_PER_MIN` | `10` | 单 IP 每分钟服务器探测次数（每次最长占 4 秒，单独限流） |
+| `PBKDF2_ROUNDS` | `200000` | 密码哈希轮数（5 万～200 万），调高更抗爆破 |
 | `CHAT_RATE_PER_MIN` | `15` | 单 IP 每分钟 AI 对话上限，单独限制以控住费用 |
 | `FEEDBACK_RATE_PER_MIN` | `5` | 单 IP 每分钟可提交反馈条数 |
 | `ANALYSIS_RETENTION_DAYS` | `7` | 诊断记忆保留天数（1~90） |

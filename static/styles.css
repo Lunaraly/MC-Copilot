@@ -548,6 +548,36 @@ input[type="range"]::-moz-range-thumb {
   overflow-x:auto;
 }
 .msg.user .bubble { background:var(--surface); border-color:var(--line-2); color:var(--text); }
+.bubble.thinking {
+  display:flex; align-items:center; gap:10px;
+  color:var(--muted);
+}
+.chat-stop {
+  margin-left:auto; flex:0 0 auto;
+  background:none; border:1px solid var(--line-2); border-radius: var(--r-pill);
+  color:var(--muted); font-family:inherit; font-size: var(--fs-2xs);
+  padding:4px 11px; cursor:pointer; transition: color .15s, border-color .15s;
+}
+.chat-stop:hover { color:var(--text); border-color:var(--line-3, var(--line-2)); }
+.chat-stop:focus-visible { outline:2px solid rgba(var(--accent-rgb), 0.55); outline-offset:2px; }
+@media (pointer: coarse) {
+  .chat-stop { min-height:44px; padding:0 16px; }
+}
+/* 诊断进行中的阶段提示 */
+.analyze-hint {
+  display:flex; align-items:center; gap:8px;
+  margin-top:10px; font-size: var(--fs-xs); color:var(--muted);
+}
+/* display:flex 会覆盖 hidden 的默认 display:none，需要显式声明 */
+.analyze-hint[hidden] { display:none; }
+.analyze-hint::before {
+  content:""; flex:0 0 11px; width:11px; height:11px; border-radius:50%;
+  border:2px solid rgba(var(--accent-rgb), .25); border-top-color: var(--accent);
+  animation: sparkspin .8s linear infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .analyze-hint::before { animation:none; border-top-color: var(--accent); opacity:.6; }
+}
 .bubble h3 { font-size: var(--fs-sm); margin:2px 0 8px; color:var(--text); }
 .bubble p { margin:0 0 8px; }
 .bubble ol, .bubble ul { margin:6px 0 8px; padding-left:20px; }

@@ -215,18 +215,40 @@
     return id;
   }
 
+  /* 统一请求封装：默认 75 秒超时，也支持外部传入 ctrl 主动中断 */
   async function api(path, opts = {}) {
     const headers = Object.assign({ "X-Client-Id": clientId() }, opts.headers || {});
-    const res = await fetch(path, Object.assign({}, opts, { headers }));
-    if (!res.ok) {
-      let msg = "请求失败 (" + res.status + ")";
-      try {
-        const j = await res.json();
-        msg = j.detail || msg;
-      } catch (_) { /* ignore */ }
-      throw new Error(msg);
+    const { ctrl: given, timeout: timeoutMs = 75000, ...init } = opts;
+    const ctrl = given || new AbortController();
+    let timer = null;
+    if (!given) {
+      timer = setTimeout(() => {
+        ctrl.tag = "timeout";
+        ctrl.abort();
+      }, timeoutMs);
     }
-    return res.json();
+    try {
+      const res = await fetch(path, Object.assign({}, init, { headers, signal: ctrl.signal }));
+      if (!res.ok) {
+        let msg = "请求失败 (" + res.status + ")";
+        try {
+          const j = await res.json();
+          msg = j.detail || msg;
+        } catch (_) { /* ignore */ }
+        throw new Error(msg);
+      }
+      return res.json();
+    } catch (e) {
+      // 主动中断或超时都会走到这里，给出可读提示而不是 AbortError
+      if (ctrl.signal.aborted) {
+        throw new Error(ctrl.tag === "timeout"
+          ? `请求超时（${Math.max(1, Math.round(timeoutMs / 1000))} 秒），请检查网络后重试`
+          : "已取消");
+      }
+      throw e;
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
   }
 
   /* 访问统计：一次页面加载只报一次，失败静默，不影响任何功能 */
@@ -398,8 +420,31 @@
       if (!state.files.length && !text) { toast("请先上传日志或粘贴内容", true); return; }
     }
     const btn = $("#btnAnalyze");
+    const hint = $("#analyzeHint");
+    // 从首页示例卡片或 hero 按钮触发时先切到日志视图，否则看不到进度提示
+    if (document.body.dataset.view !== "logs") switchView("logs");
     btn.disabled = true;
     btn.textContent = "诊断中…";
+
+    // 后端是一次性返回，没有真实进度，这里按输入规模给出阶段提示，避免长时间只有转圈
+    let estLines = 0;
+    if (!opts.sample) {
+      if (text) estLines += text.split("\n").length;
+      state.files.forEach((f) => { estLines += Math.round(f.size / 90); });
+    }
+    const stages = [
+      estLines >= 300 ? `正在解析约 ${estLines.toLocaleString()} 行日志…` : "正在解析日志…",
+      "正在匹配 51 条规则…",
+      "正在归纳问题与建议…",
+    ];
+    let si = 0;
+    hint.hidden = false;
+    hint.textContent = stages[0];
+    const tick = setInterval(() => {
+      si = Math.min(si + 1, stages.length - 1);
+      hint.textContent = stages[si];
+    }, 1100);
+
     try {
       const data = await api("/api/analyze", { method: "POST", body: fd });
       state.analysis = data;
@@ -411,6 +456,8 @@
     } catch (e) {
       toast(e.message, true);
     } finally {
+      clearInterval(tick);
+      hint.hidden = true;
       btn.disabled = false;
       btn.textContent = "开始诊断";
     }
@@ -857,13 +904,22 @@
     $("#btnSend").disabled = true;
     const loading = document.createElement("div");
     loading.className = "msg ai";
-    loading.innerHTML = `<div class="avatar">MC</div><div class="bubble" style="color:#7f9a8c">正在思考…</div>`;
+    loading.innerHTML = `<div class="avatar">MC</div><div class="bubble thinking"><span class="think-text">正在思考…</span><button class="chat-stop" type="button">停止</button></div>`;
     $("#chatLog").appendChild(loading);
     $("#chatLog").scrollTop = $("#chatLog").scrollHeight;
+
+    const ctrl = new AbortController();
+    const label = loading.querySelector(".think-text");
+    const stage = setTimeout(() => { label.textContent = "正在组织回答…"; }, 1800);
+    loading.querySelector(".chat-stop").addEventListener("click", () => {
+      ctrl.tag = "manual";
+      ctrl.abort();
+    });
 
     try {
       const r = await api("/api/chat", {
         method: "POST",
+        ctrl,
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ message: msg, history: state.chat.slice(-8), context: chatContext() }),
       });
@@ -878,8 +934,12 @@
       }
     } catch (e) {
       loading.remove();
-      appendMsg("assistant", "请求失败：" + e.message);
+      // 取消或超时都没有回答，把这一轮提问从上下文里摘掉，避免模型接着答半截
+      state.chat.pop();
+      if (e.message === "已取消") toast("已取消本次提问");
+      else appendMsg("assistant", "请求未完成：" + e.message);
     } finally {
+      clearTimeout(stage);
       $("#btnSend").disabled = false;
     }
   }

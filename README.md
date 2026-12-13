@@ -82,6 +82,7 @@ Key 只写入本机 `data/settings.json`，不会上传到其他位置。未配�
 | `ADMIN_ENABLED` | `1` | `0` 时 `/admin`、`/login` 与后台接口全部 404，前台不受影响 |
 | `ALLOW_PRIVATE_PING` | `0` | 设为 `1` 才允许探测 127.0.0.1 / 内网地址，默认关闭以防被当作内网扫描器 |
 | `PING_RATE_PER_MIN` | `10` | 单 IP 每分钟探测次数，单独限流（每次最长占 4 秒） |
+| `PBKDF2_ROUNDS` | `200000` | 密码哈希轮数（5 万～200 万）。调高更抗爆破，登录耗时同比增加 |
 | `RATE_LIMIT_PER_MIN` | `60` | 单 IP 每分钟请求数，按接口分桶 |
 | `CHAT_RATE_PER_MIN` | `15` | 单 IP 每分钟 AI 对话上限，单独限制以控住费用 |
 | `FEEDBACK_RATE_PER_MIN` | `5` | 单 IP 每分钟可提交的反馈条数 |

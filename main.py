@@ -20,6 +20,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Redirect
 from fastapi.routing import APIRoute
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
+from starlette.datastructures import UploadFile as FormUploadFile
 
 import ai
 import analysis_store
@@ -63,7 +64,7 @@ async def _lifespan(_app: FastAPI):
 
 app = FastAPI(
     title="MC Copilot",
-    version="1.8.4",
+    version="1.8.5",
     docs_url="/api/docs",
     redoc_url=None,
     lifespan=_lifespan,
@@ -202,17 +203,35 @@ def _client_ip(request: Request) -> str:
     return request.client.host if request.client else "unknown"
 
 
-def _hash_password(password: str, salt: bytes) -> str:
-    return hmac.new(salt, password.encode("utf-8"), hashlib.sha256).hexdigest()
+PBKDF2_ALGO = "pbkdf2-sha256"
+PBKDF2_ROUNDS = 200_000
+try:
+    PBKDF2_ROUNDS = max(50_000, min(2_000_000, int(os.environ.get("PBKDF2_ROUNDS", "200000"))))
+except ValueError:
+    pass
+
+
+def _hash_password(password: str, salt: bytes, algo: str = PBKDF2_ALGO,
+                   rounds: int = PBKDF2_ROUNDS) -> str:
+    """默认 PBKDF2-SHA256 20 万轮；老记录是单轮 HMAC-SHA256，兼容读取。"""
+    if algo == "hmac-sha256":
+        return hmac.new(salt, password.encode("utf-8"), hashlib.sha256).hexdigest()
+    return hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, rounds).hex()
 
 
 def _admin_credentials() -> dict[str, str] | None:
-    """管理员在后台改过密码后，以 data/admin.json 为准（加盐 HMAC-SHA256）。"""
+    """管理员在后台改过密码后，以 data/admin.json 为准。"""
     try:
         with open(ADMIN_FILE, "r", encoding="utf-8") as fh:
             data = json.load(fh)
         if data.get("hash") and data.get("salt"):
-            return {"hash": str(data["hash"]), "salt": str(data["salt"])}
+            return {
+                "hash": str(data["hash"]),
+                "salt": str(data["salt"]),
+                # 老文件没有 algo 字段，按当年的单轮 HMAC 处理
+                "algo": str(data.get("algo") or "hmac-sha256"),
+                "rounds": str(data.get("rounds") or PBKDF2_ROUNDS),
+            }
     except (OSError, ValueError):
         pass
     return None
@@ -222,10 +241,19 @@ def _verify_admin(password: str) -> bool:
     cred = _admin_credentials()
     if cred:
         try:
-            expect = _hash_password(password, bytes.fromhex(cred["salt"]))
-        except ValueError:
+            rounds = int(cred["rounds"])
+            expect = _hash_password(password, bytes.fromhex(cred["salt"]), cred["algo"], rounds)
+        except (ValueError, TypeError):
             return False
-        return secrets.compare_digest(expect, cred["hash"])
+        if not secrets.compare_digest(expect, cred["hash"]):
+            return False
+        if cred["algo"] != PBKDF2_ALGO:
+            # 登录时顺手把老 hash 升级成 PBKDF2，不需要单独迁移脚本
+            try:
+                _set_admin_password(password)
+            except OSError:
+                pass
+        return True
     if not APP_PASSWORD:
         return False
     return secrets.compare_digest(password.encode("utf-8"), APP_PASSWORD.encode("utf-8"))
@@ -237,6 +265,8 @@ def _set_admin_password(password: str) -> None:
     payload = {
         "salt": salt.hex(),
         "hash": _hash_password(password, salt),
+        "algo": PBKDF2_ALGO,
+        "rounds": PBKDF2_ROUNDS,
         "updated": int(time.time()),
     }
     tmp = ADMIN_FILE + ".tmp"
@@ -475,11 +505,25 @@ def _gunzip_limited(raw: bytes, limit: int, name: str) -> bytes:
 @app.post("/api/analyze")
 async def analyze_logs(
     request: Request,
-    files: list[UploadFile] | None = File(default=None),
-    text: str | None = Form(default=None),
-    sample: str | None = Form(default=None),
     x_client_id: str | None = Header(default=None),
 ) -> JSONResponse:
+    # 不能用 File()/Form() 声明入参：Starlette 默认限制单个 part 1MB，
+    # 用户上传 2MB 的 latest.log 会被 400 挡掉，且报的是英文框架错误。
+    # 这里手动解析并放开到与业务上限一致。
+    try:
+        form = await request.form(
+            max_files=20,
+            max_fields=10,
+            max_part_size=MAX_UPLOAD_UNPACKED,
+        )
+    except Exception:  # noqa: BLE001  超限时 Starlette 抛 MultiPartException
+        raise HTTPException(413, "日志体积超过限制，请只上传出问题的时间段")
+
+    # request.form() 解析出的是 Starlette 基类对象，不是 FastAPI 的子类，必须按基类判断
+    files = [f for f in form.getlist("files") if isinstance(f, FormUploadFile)]
+    text = form.get("text") if isinstance(form.get("text"), str) else None
+    sample = form.get("sample") if isinstance(form.get("sample"), str) else None
+
     chunks: list[str] = []
     names: list[str] = []
     file_meta: list[dict[str, Any]] = []
@@ -944,8 +988,19 @@ async def update_site(payload: dict[str, Any]) -> dict[str, Any]:
 
 
 @app.post("/api/admin/site/asset")
-async def upload_site_asset(kind: str = Form(...), file: UploadFile = File(...)) -> dict[str, Any]:
+async def upload_site_asset(request: Request) -> dict[str, Any]:
     """上传站点 Logo 或浏览器图标。旧图会被自动替换。"""
+    try:
+        form = await request.form(max_files=2, max_fields=4,
+                                  max_part_size=siteinfo.ASSET_MAX_BYTES * 4)
+    except Exception:  # noqa: BLE001
+        raise HTTPException(413, "图片超过 1MB，请先压缩再上传")
+
+    kind = form.get("kind")
+    file = next((f for f in form.getlist("file") if isinstance(f, FormUploadFile)), None)
+    if not isinstance(kind, str) or file is None:
+        raise HTTPException(400, "缺少图片或类型参数")
+
     data = await file.read(siteinfo.ASSET_MAX_BYTES + 1)
     try:
         url = siteinfo.save_asset(kind, file.filename or "", data)
@@ -1016,13 +1071,22 @@ MAX_CONFIG_BYTES = 1024 * 1024
 
 
 @app.post("/api/config/check")
-async def config_check(
-    request: Request,
-    files: list[UploadFile] = File(default=[]),
-    paste: str = Form(""),
-    paste_name: str = Form("server.properties"),
-) -> dict[str, Any]:
+async def config_check(request: Request) -> dict[str, Any]:
     """配置文件体检：只做文本解析，不落盘、不联网。"""
+    # 同 /api/analyze：避开框架默认的 1MB 单 part 限制，把判断交回业务层给中文提示
+    try:
+        form = await request.form(
+            max_files=MAX_CONFIG_FILES + 2,
+            max_fields=6,
+            max_part_size=MAX_CONFIG_BYTES * 4,
+        )
+    except Exception:  # noqa: BLE001
+        raise HTTPException(413, "单个文件超过 4MB，请只上传配置文件本身")
+
+    files = [f for f in form.getlist("files") if isinstance(f, FormUploadFile)]
+    paste = form.get("paste") if isinstance(form.get("paste"), str) else ""
+    paste_name = form.get("paste_name") if isinstance(form.get("paste_name"), str) else ""
+
     payload: dict[str, str] = {}
     for idx, item in enumerate(files[:MAX_CONFIG_FILES]):
         raw = await item.read()
