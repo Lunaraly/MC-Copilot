@@ -1,8 +1,10 @@
 """MC Copilot — Minecraft 服务器 AI 助手后端。"""
 from __future__ import annotations
 
+import gzip
 import hashlib
 import hmac
+import io
 import json
 import ipaddress
 import os
@@ -41,6 +43,9 @@ SAMPLES_DIR = os.path.join(BASE_DIR, "samples")
 
 APP_PASSWORD = os.environ.get("APP_PASSWORD", "")
 ALLOW_PRIVATE_PING = os.environ.get("ALLOW_PRIVATE_PING", "0") == "1"
+# 日志上传：原始体积与解压后体积分别设上限，防止 gzip 炸弹
+MAX_UPLOAD_RAW = 12 * 1024 * 1024
+MAX_UPLOAD_UNPACKED = 64 * 1024 * 1024
 RATE_LIMIT_PER_MIN = int(os.environ.get("RATE_LIMIT_PER_MIN", "60"))
 # 探测要出网且最长占 4 秒，单独限流，避免挤占其他接口
 PING_RATE_PER_MIN = int(os.environ.get("PING_RATE_PER_MIN", "10"))
@@ -58,7 +63,7 @@ async def _lifespan(_app: FastAPI):
 
 app = FastAPI(
     title="MC Copilot",
-    version="1.8.3",
+    version="1.8.4",
     docs_url="/api/docs",
     redoc_url=None,
     lifespan=_lifespan,
@@ -123,9 +128,18 @@ def _session_secret() -> bytes:
     return data
 
 
+def _session_fingerprint() -> str:
+    """密码摘要的短指纹。改密码后指纹变化，之前签发的会话全部失效。"""
+    cred = _admin_credentials()
+    if cred:
+        return str(cred.get("hash") or "")[:16]
+    return hashlib.sha256(APP_PASSWORD.encode("utf-8")).hexdigest()[:16]
+
+
 def _make_session(ttl: int) -> str:
     expires = str(int(time.time()) + ttl)
-    sig = hmac.new(_session_secret(), expires.encode(), hashlib.sha256).hexdigest()[:40]
+    payload = f"{expires}.{_session_fingerprint()}"
+    sig = hmac.new(_session_secret(), payload.encode(), hashlib.sha256).hexdigest()[:40]
     return f"{expires}.{sig}"
 
 
@@ -138,14 +152,53 @@ def _valid_session(token: str) -> bool:
             return False
     except ValueError:
         return False
+    payload = f"{payload}.{_session_fingerprint()}"
     expect = hmac.new(_session_secret(), payload.encode(), hashlib.sha256).hexdigest()[:40]
     return secrets.compare_digest(sig, expect)
 
 
+def _valid_ip(value: str) -> bool:
+    try:
+        ipaddress.ip_address(str(value or "").split("%", 1)[0])
+        return True
+    except ValueError:
+        return False
+
+
+def _public_ip(value: str) -> bool:
+    try:
+        ip = ipaddress.ip_address(str(value or "").split("%", 1)[0])
+    except ValueError:
+        return False
+    mapped = getattr(ip, "ipv4_mapped", None)
+    if mapped is not None:
+        ip = mapped
+    return ip.is_global
+
+
 def _client_ip(request: Request) -> str:
+    """取真实客户端 IP。
+
+    链路是「EdgeOne → nginx → uvicorn」：
+    - nginx 的 X-Real-IP 是 $remote_addr，即 CDN 节点 IP，不是用户
+    - X-Forwarded-For 是「客户端自带 + CDN 追加 + nginx 追加」，最后一段是 CDN 节点，
+      倒数第二段才是用户
+    - EO-Connecting-IP 由 EdgeOne 覆盖写，客户端伪造不了，优先用它
+
+    直接访问源站（绕过 CDN）时没有 EO 头，XFF 只有 nginx 追加的一段，取最后一段即可。
+    """
+    eo = (request.headers.get("eo-connecting-ip") or "").strip()
+    if _public_ip(eo):
+        return eo
     fwd = request.headers.get("x-forwarded-for", "")
-    if fwd:
-        return fwd.split(",")[0].strip()
+    parts = [p.strip() for p in fwd.split(",") if _public_ip(p.strip())]
+    if len(parts) >= 2:
+        return parts[-2]
+    if parts:
+        return parts[-1]
+    real = (request.headers.get("x-real-ip") or "").strip()
+    if _valid_ip(real):
+        return real
     return request.client.host if request.client else "unknown"
 
 
@@ -397,6 +450,28 @@ def get_sample(sample_id: str) -> dict[str, Any]:
     raise HTTPException(404, "未找到该示例")
 
 
+def _gunzip_limited(raw: bytes, limit: int, name: str) -> bytes:
+    """分块解压并限制总长度：gzip 能把几十 KB 解成几 GB，不能信它的头。"""
+    out = bytearray()
+    try:
+        with gzip.GzipFile(fileobj=io.BytesIO(raw)) as gz:
+            while True:
+                chunk = gz.read(1024 * 1024)
+                if not chunk:
+                    break
+                out.extend(chunk)
+                if len(out) > limit:
+                    raise HTTPException(
+                        413,
+                        f"{name} 解压后超过 {limit // (1024 * 1024)}MB，请先在本地解压并裁剪时间段",
+                    )
+    except HTTPException:
+        raise
+    except Exception:  # noqa: BLE001
+        raise HTTPException(400, f"{name} 不是有效的 gzip 文件")
+    return bytes(out)
+
+
 @app.post("/api/analyze")
 async def analyze_logs(
     request: Request,
@@ -410,27 +485,28 @@ async def analyze_logs(
     file_meta: list[dict[str, Any]] = []
 
     if files:
-        total = 0
+        total_raw = 0
+        total_unpacked = 0
         for f in files:
             if not f.filename:
                 continue
             raw = await f.read()
-            total += len(raw)
-            if total > 12 * 1024 * 1024:
+            total_raw += len(raw)
+            if total_raw > MAX_UPLOAD_RAW:
                 raise HTTPException(413, "日志总大小超过 12MB，请只上传出问题的时间段")
             if raw[:2] == b"\x1f\x8b" or f.filename.lower().endswith(".gz"):
-                import gzip
-
-                try:
-                    raw = gzip.decompress(raw)
-                except Exception:  # noqa: BLE001
-                    raise HTTPException(400, f"{f.filename} 不是有效的 gzip 文件")
+                raw = _gunzip_limited(raw, MAX_UPLOAD_UNPACKED, f.filename)
+            total_unpacked += len(raw)
+            if total_unpacked > MAX_UPLOAD_UNPACKED:
+                raise HTTPException(413, "日志解压后总计超过 64MB，请只上传出问题的时间段")
             content = raw.decode("utf-8", errors="replace")
             names.append(f.filename)
             chunks.append(f"===== FILE: {f.filename} =====\n{content}")
             file_meta.append({"name": f.filename, "size": len(raw), "lines": content.count("\n") + 1})
 
     if text and text.strip():
+        if len(text.encode("utf-8", "ignore")) > MAX_UPLOAD_UNPACKED:
+            raise HTTPException(413, "粘贴内容超过 64MB，请改为上传日志文件")
         names.append("pasted.log")
         chunks.append(text)
         file_meta.append({"name": "pasted.log", "size": len(text.encode()), "lines": text.count("\n") + 1})
@@ -792,9 +868,10 @@ async def chat(payload: dict[str, Any], request: Request) -> JSONResponse:
             "多次提交被安全策略拦截的内容，暂时限制使用，请 10 分钟后再试。",
         )
 
-    result = ai.chat(
-        message[:4000], history, context,
-        meta={
+    # requests 最长等 60 秒，放线程池，别让一次提问冻住整站
+    result = await run_in_threadpool(
+        ai.chat, message[:4000], history, context,
+        {
             "ip": ip,
             "ua": request.headers.get("user-agent", ""),
             "page": str(payload.get("page") or ""),
@@ -1077,7 +1154,9 @@ async def login(request: Request, payload: dict[str, Any]) -> Response:
 
     password = str(payload.get("password") or "")
     if not _verify_admin(password):
+        # 必须写回字典，否则失败次数只加在局部列表里，重启前永远从 0 开始
         fails.append(now)
+        _login_fails[ip] = fails
         left = _LOGIN_MAX_FAILS - len(fails)
         detail = "管理密码不正确" if left > 0 else "密码错误次数过多，请 5 分钟后再试"
         raise HTTPException(401, detail)
