@@ -22,7 +22,7 @@ mkdir -p "$APP_DIR"
 for f in "$SRC_DIR"/*.py "$SRC_DIR"/requirements.txt "$SRC_DIR"/run.sh; do
   cp "$f" "$APP_DIR"/
 done
-cp -r "$SRC_DIR"/static "$SRC_DIR"/samples "$SRC_DIR"/deploy "$APP_DIR"/
+cp -r "$SRC_DIR"/static "$SRC_DIR"/samples "$SRC_DIR"/deploy "$SRC_DIR"/assets "$APP_DIR"/
 chmod +x "$APP_DIR"/deploy/*.sh
 mkdir -p "$APP_DIR/data"
 
@@ -49,7 +49,7 @@ ALLOW_PRIVATE_PING=0
 # 单 IP 每分钟请求数；AI 对话单独用 CHAT_RATE_PER_MIN（默认 15）
 RATE_LIMIT_PER_MIN=60
 # 诊断记忆保留天数与文件上限
-ANALYSIS_RETENTION_DAYS=7
+ANALYSIS_RETENTION_DAYS=1
 ANALYSIS_MAX_FILES=2000
 ENV
   chmod 600 "$ENV_FILE"

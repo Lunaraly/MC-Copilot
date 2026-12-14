@@ -1507,7 +1507,7 @@ html { background:var(--code-bg); }
 .msheet-fb { grid-column:1 / -1; }
 
 /* 弹窗本体 */
-.fb-box { max-width:500px; }
+.fb-box { max-width:500px; max-height:calc(100vh - 40px); max-height:calc(100dvh - 40px); overflow-y:auto; }
 .fb-grip { display:none; }
 .fb-types { display:grid; grid-template-columns:repeat(4, minmax(0, 1fr)); gap:6px; margin-bottom:15px; }
 .fb-type {

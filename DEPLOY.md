@@ -123,7 +123,7 @@ sudo bash /tmp/src/MC-Copilot/deploy/install.sh
 | --- | --- |
 | 检查 | 必须 root；Python ≥ 3.9 |
 | 建用户 | 系统用户 `mc-copilot`（`nologin`），已存在则跳过 |
-| 复制代码 | 所有 `*.py`、`requirements.txt`、`run.sh`、`static/`、`samples/` → `/opt/mc-copilot` |
+| 复制代码 | 所有 `*.py`、`requirements.txt`、`run.sh`、`static/`、`samples/`、`deploy/`、`assets/` → `/opt/mc-copilot` |
 | 建环境 | `/opt/mc-copilot/.venv` 并装依赖 |
 | 写配置 | `/etc/mc-copilot.env`（600），随机生成 12 位初始密码并打印 |
 | 装服务 | 注册 `mc-copilot.service` 并 `enable --now` |
@@ -587,11 +587,13 @@ ssh ubuntu@服务器IP 'cd /tmp && rm -rf src && mkdir src && unzip -q mc-copilo
   && sudo systemctl restart mc-copilot'
 ```
 
-依赖有变化时才需要重装：
+依赖有变化时才需要重装（v1.8.8 加入了 Pillow 用于绘制验证码，升级到该版本需要执行一次）：
 
 ```bash
 sudo /opt/mc-copilot/.venv/bin/pip install -r /opt/mc-copilot/requirements.txt
 ```
+
+验证码的题目与通行证存在进程内存里，重启服务后旧题目作废，用户重新拖一次滑块即可（不需要任何数据迁移）。
 
 ### 9.2 前端改了不生效
 
@@ -961,9 +963,11 @@ sudo nginx -t && sudo systemctl reload nginx
 ├── siteinfo.py          # 站点品牌、页脚备案、图标上传
 ├── analysis_store.py    # 诊断记忆（按浏览器 ID 隔离，1 天过期）
 ├── feedback.py          # 访客反馈（单文件，90 天 / 500 条）
+├── captcha.py           # 滑动拼图验证码（发题、校验、一次性通行证）
 ├── guard.py             # 内容安全：危险词、提示注入、MC 范围判定
 ├── audit.py             # 审计日志（只记拦截，按天分文件，30 天）
 ├── stats.py             # 访问与使用统计（匿名，180 天）
+├── assets/captcha/      # 验证码背景图（不挂静态目录，只能由服务端读取）
 ├── static/              # 前端，原生 JS，无构建步骤
 ├── samples/             # 三份示例日志 + Spark 样例
 ├── deploy/              # systemd 单元、Nginx 示例、install.sh
@@ -1019,6 +1023,8 @@ node tests/e2e.js --offline
 | 套件 | 检查内容 |
 |---|---|
 | `basic` | 健康检查、静态资源版本号一致、HTML 缓存头、安全响应头、未登录后台不可访问 |
+| `captcha` | 验证码发题结构、响应不含答案、错参数 400、无/伪造/复用通行证 403、完整通过后提交反馈 |
+| `feedback` | 反馈弹窗：未过滑块被前端拦下 → 拖动通过 → 提交成功 → 再打开需重新验证 |
 | `desktop` | 12 个视图逐个切换：可见、有内容、无横向溢出、无 JS 错误与 5xx |
 | `mobile` | 390 / 320 宽度 × 主要视图与抽屉入口，横向溢出必须为 0 |
 | `diag` | 示例诊断：阶段提示 → 问题卡片 → 评分；生成分享链接并验证可访问、1 天有效 |
@@ -1026,9 +1032,9 @@ node tests/e2e.js --offline
 | `timeout` | 把前端 75 秒超时临时改成 3 秒 + 延迟接口，验证中断、按钮恢复；「停止」按钮取消本轮 |
 | `upload` | 2MB 粘贴通过、13MB / 70MB 解压炸弹 413、55 个文件提示「最多 50 个」 |
 | `probe` | 内网地址拒绝、公开服务器在线、30 秒缓存命中 |
-| `admin` | 错误密码 401、登录、面板展开、退出后接口 401（不写任何数据） |
+| `admin` | 未过滑块被拦、过滑块 + 错误密码 401、验证码自动换新、正确密码登录、面板展开、退出后接口 401 |
 
-退出码 `0` 全通过、`1` 有失败、`2` 缺浏览器或连不上实例，方便接进 CI。测试会写入一条诊断记忆和一个分享快照，按现有策略 1 天后自动清理。
+退出码 `0` 全通过、`1` 有失败、`2` 缺浏览器或连不上实例，方便接进 CI。测试会写入一条诊断记忆、一个分享快照和一条反馈（提供 `APP_PASSWORD` 时反馈会自动删除），前两者按现有策略 1 天后自动清理。验证码用例会自动识别缺口并模拟拖动，无需为测试开后门。
 
 发版时记得同步两处版本：`main.py` 的 `app.version` 与 `static/app.js` 首行的 `前端 vX.Y.Z`。两边不一致时 `basic` 套件会直接失败，用来兜住「代码更新了但用户拿到旧 JS」这类问题。
 

@@ -31,6 +31,7 @@
 | **界面主题** | 小米 HyperOS 风格，白天 / 夜间两套配色，默认白天；顶栏或侧栏一键切换，选择记在本机，切换时状态栏颜色同步 |
 | **命令速查** | 40+ 常用命令，按性能 / 管理 / 权限 / 保护分类，支持搜索 |
 | **内容安全** | 危险词 / 敏感词拦截、提示注入防护、使用范围限定（只答 Minecraft）；命中时前端给结构化提示，后台可查审计记录 |
+| **人机验证** | 自建滑动拼图验证码（Canvas 绘制、服务端生成与判分），用于**后台登录**与**意见反馈**两条入口；一次性通行证、答题限时、按 IP 限流，挡住脚本撞库与批量刷反馈 |
 | **数据统计** | 后台第一屏：今日访问与提问、双轴趋势、功能使用分布、拦截类型、使用时段、访客终端、诊断结果、热门提问；只记次数与分类，不存 IP |
 
 ## 快速开始
@@ -119,6 +120,7 @@ mc-copilot/
 ├── spark.py             # Spark 性能报告解析
 ├── analysis_store.py    # 「上次诊断」本机记忆（按浏览器 ID 隔离，1 天过期）
 ├── feedback.py          # 访客意见反馈（单文件存储，90 天 / 500 条上限）
+├── captcha.py           # 滑动拼图验证码：发题、校验、一次性通行证（Pillow 绘制）
 ├── guard.py             # 内容安全：危险词拦截、提示注入防护、Minecraft 范围判定
 ├── audit.py             # 安全审计日志（只记拦截，按天分文件，30 天保留）
 ├── stats.py             # 访问与使用统计（匿名、只记次数与分类，180 天保留）
@@ -126,7 +128,8 @@ mc-copilot/
 ├── run.sh               # 本地一键启动（自动建 venv）
 ├── samples/             # 四份真实格式示例（含一份 crash-report）
 ├── data/                # 运行期数据：站点配置、诊断记忆、反馈、审计、统计、分享（勿提交仓库）
-├── static/              # 前端（原生 JS，无构建步骤）
+├── assets/captcha/      # 验证码背景图（54 张，不随 static 公开，只能由服务端读取）
+├── static/              # 前端（原生 JS，无构建步骤；含 captcha.js / captcha.css）
 ├── deploy/              # systemd / Nginx / install.sh
 ├── Dockerfile
 ├── requirements.txt
@@ -148,7 +151,9 @@ mc-copilot/
 | GET/POST | `/api/settings` | 读取 / 保存 AI 配置 |
 | POST | `/api/settings/test` | 测试大模型连通性 |
 | GET | `/api/commands` | 命令速查数据 |
-| POST | `/api/feedback` | 公开。JSON：`type` / `content` / `contact` / `page` / `ua` / `viewport` |
+| GET | `/api/captcha/issue` | 公开。发一道滑块拼图题，返回 `bg` / `piece` / `y` / `challenge`（答案只留服务端） |
+| POST | `/api/captcha/check` | 公开。JSON：`challenge` / `offset` / `trail`；通过后签发一次性 `ticket` / `randstr` / `check` |
+| POST | `/api/feedback` | 公开。JSON：`type` / `content` / `contact` / `page` / `ua` / `viewport` + 通行证 `ticket` / `randstr` / `check` |
 | GET | `/api/admin/feedback?status=` | 后台。`open` / `done` / `all`，返回列表与计数 |
 | POST | `/api/admin/feedback/{id}` | 后台。JSON：`status`，用于标记已处理或恢复 |
 | DELETE | `/api/admin/feedback/{id}` | 后台。删除单条 |
@@ -221,6 +226,7 @@ AI 对话默认只回答《我的世界》相关问题，判定分三层，全�
 - 诊断结束后会在 `data/analysis/` 存一份**摘要**（评分、问题、最多 6 行证据），按浏览器匿名 ID 分文件隔离，**1 天后自动删除**；落盘前 IPv4/IPv6 已脱敏。访客重新诊断会覆盖旧记录，也可调用 `DELETE /api/analysis/last` 立即清除。
 - 访客提交的**意见反馈**存在 `data/feedback.json`（600），含脱敏 IP、页面、屏幕尺寸与可选联系方式；默认保留 90 天、最多 500 条，可在后台删除或清空。
 - **安全审计**只记录被拦截的对话，不保存正常问答；`data/audit/*.jsonl` 权限 600，IP 脱敏，危险类命中词打码，默认 30 天自动删除。
+- **人机验证**：后台登录与意见反馈都要求先通过滑动拼图验证码。题目与答案只保存在**服务端进程内存**（答案不随响应下发，重启即失效），答对后签发 120 秒有效的一次性通行证；同一 IP 10 分钟内最多发题 60 次、校验 120 次，单题最多试 3 次、最短答题 0.4 秒。验证不落盘、不写日志，完成后不会在浏览器留下追踪 cookie。
 - **分享链接**由访客主动生成：把最近一次诊断的摘要固化成静态快照，ID 随机不可枚举，默认 1 天自动删除；页面带 `noindex`、`no-store` 与严格 CSP（不加载任何脚本），内容可能含玩家名与日志片段，分享页上已明确提示。
 - **真实 IP 取信**：部署在 EdgeOne 后面时优先读 `EO-Connecting-IP`（CDN 覆盖写），其次取 `X-Forwarded-For` 倒数第二段；伪造任何转发头都无法绕过限流与登录失败计数。
 - **访问统计**不存 IP、不存完整提问：访客标识取浏览器随机串的 SHA-256 前 10 位（不可逆），终端与浏览器只留归类结果，热门提问最多 24 字；`data/stats/*.jsonl` 权限 600，默认 180 天自动删除，后台可一键清空。
@@ -228,6 +234,7 @@ AI 对话默认只回答《我的世界》相关问题，判定分三层，全�
 - 探测功能只做只读握手，不登录、不执行任何命令。
 - 建议用独立低权限用户运行，不要把 8000 端口直接暴露公网。
 - 公网部署请在 `/etc/mc-copilot.env` 里设 `APP_PASSWORD`，登录后立即改成自己的密码；默认已限制内网探测与请求频率。
+- 验证码依赖 Pillow（已在 `requirements.txt`），素材在 `assets/captcha/`；验证码状态只在内存，多 worker 部署时需改为共享存储（当前 systemd 单 worker 无需处理）。
 
 ## 已知边界
 

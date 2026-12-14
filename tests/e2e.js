@@ -21,7 +21,8 @@
  *
  * 设计约定：
  *   - 只依赖 puppeteer-core + Node 内置能力，不引入测试框架
- *   - 只读为主：诊断会写一条本机记忆、分享会生成一个快照，都会在 1 天后自动清理
+ *   - 只读为主：诊断会写一条本机记忆、分享会生成一个快照（1 天后清理）；
+ *     验证码用例会写一条反馈，提供 APP_PASSWORD 时自动删除
  *   - 后台套件只做登录、展开面板、退出，绝不做改密码、删除数据等破坏性操作
  */
 "use strict";
@@ -203,6 +204,336 @@ async function postJson(pathname, body, headers = {}) {
 }
 
 /* ------------------------------------------------------------------ 套件 */
+
+/* ------------------------------------------------------------------ 验证码 */
+
+/** 注入页面内的求解器：用画布像素对比找缺口（只用于自动化回归） */
+async function installSolver(page) {
+  await page.evaluate(() => {
+    window.__e2eSolve = async (issue) => {
+      const load = (src) =>
+        new Promise((res, rej) => {
+          const img = new Image();
+          img.onload = () => res(img);
+          img.onerror = () => rej(new Error("image load failed"));
+          img.src = src;
+        });
+      const [bgi, pi] = await Promise.all([load(issue.bg), load(issue.piece)]);
+      const c1 = document.createElement("canvas");
+      c1.width = bgi.width;
+      c1.height = bgi.height;
+      const g1 = c1.getContext("2d");
+      g1.drawImage(bgi, 0, 0);
+      const bgd = g1.getImageData(0, 0, c1.width, c1.height).data;
+      const c2 = document.createElement("canvas");
+      c2.width = pi.width;
+      c2.height = pi.height;
+      const g2 = c2.getContext("2d");
+      g2.drawImage(pi, 0, 0);
+      const bd = g2.getImageData(0, 0, c2.width, c2.height).data;
+      const pts = [];
+      for (let y = 0; y < c2.height; y++) {
+        for (let x = 0; x < c2.width; x++) {
+          const i = (y * c2.width + x) * 4;
+          if (bd[i + 3] > 240) pts.push([x, y, bd[i], bd[i + 1], bd[i + 2]]);
+        }
+      }
+      if (!pts.length) return -1;
+      let best = -1;
+      let bestScore = Infinity;
+      for (let ox = 40; ox <= Math.min(210, c1.width - c2.width); ox++) {
+        let score = 0;
+        for (let k = 0; k < pts.length; k += 3) {
+          const p = pts[k];
+          const j = (p[1] * c1.width + ox + p[0]) * 4;
+          const pr = Math.min(255, Math.round(p[2] * 0.3 + 70));
+          const pg = Math.min(255, Math.round(p[3] * 0.3 + 70));
+          const pb = Math.min(255, Math.round(p[4] * 0.3 + 70));
+          const d = Math.abs(bgd[j] - pr) + Math.abs(bgd[j + 1] - pg) + Math.abs(bgd[j + 2] - pb);
+          score += Math.min(d, 120);
+        }
+        if (score < bestScore) {
+          bestScore = score;
+          best = ox;
+        }
+      }
+      return best;
+    };
+    window.__e2ePass = async () => {
+      const issue = await (await fetch("/api/captcha/issue", { cache: "no-store" })).json();
+      // 服务端有最短答题耗时 0.4s，脚本答题同样要等过这段时间
+      await new Promise((r) => setTimeout(r, 550));
+      const x = await window.__e2eSolve(issue);
+      const res = await fetch("/api/captcha/check", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ challenge: issue.challenge, offset: x, trail: [0, 1, 2, 1, 0, 1, 2, 3] }),
+      });
+      if (!res.ok) return { error: res.status };
+      return res.json();
+    };
+  });
+}
+
+async function waitCaptchaReady(page, sel) {
+  await page.waitForFunction(
+    (rootSel) => {
+      const text = document.querySelector(`${rootSel} .sliderText`);
+      const box = document.querySelector(`${rootSel} .sliderContainer`);
+      if (!text || !box) return false;
+      const t = text.textContent || "";
+      if (/加载中/.test(t)) return false;
+      return /向右滑动|加载失败|请再试一次/.test(t);
+    },
+    { timeout: 15000 },
+    sel
+  );
+}
+
+/** 从组件画布上求缺口 x（和页面里显示的那道题对应） */
+async function solveDisplayed(page, sel) {
+  return page.evaluate((rootSel) => {
+    const root = document.querySelector(rootSel);
+    if (!root) return -1;
+    const bg = root.querySelector(".captcha-body-bg");
+    const bar = root.querySelector(".captcha-body-bar");
+    if (!bg || !bar || !bar.width) return -1;
+    const bgd = bg.getContext("2d").getImageData(0, 0, bg.width, bg.height).data;
+    const bd = bar.getContext("2d").getImageData(0, 0, bar.width, bar.height).data;
+    const pts = [];
+    for (let y = 0; y < bar.height; y++) {
+      for (let x = 0; x < bar.width; x++) {
+        const i = (y * bar.width + x) * 4;
+        if (bd[i + 3] > 240) pts.push([x, y, bd[i], bd[i + 1], bd[i + 2]]);
+      }
+    }
+    if (!pts.length) return -1;
+    let best = -1;
+    let bestScore = Infinity;
+    for (let ox = 40; ox <= Math.min(210, bg.width - bar.width); ox++) {
+      let score = 0;
+      for (let k = 0; k < pts.length; k += 3) {
+        const p = pts[k];
+        const j = (p[1] * bg.width + ox + p[0]) * 4;
+        const pr = Math.min(255, Math.round(p[2] * 0.3 + 70));
+        const pg = Math.min(255, Math.round(p[3] * 0.3 + 70));
+        const pb = Math.min(255, Math.round(p[4] * 0.3 + 70));
+        const d = Math.abs(bgd[j] - pr) + Math.abs(bgd[j + 1] - pg) + Math.abs(bgd[j + 2] - pb);
+        score += Math.min(d, 120);
+      }
+      if (score < bestScore) {
+        bestScore = score;
+        best = ox;
+      }
+    }
+    return best;
+  }, sel);
+}
+
+/** 用鼠标把滑块拖到缺口位置，等待组件显示「验证成功」 */
+async function passCaptcha(page, sel) {
+  await waitCaptchaReady(page, sel);
+  // 服务端要求答题耗时不少于 0.4s
+  await sleep(500);
+  const x = await solveDisplayed(page, sel);
+  assert(x > 0, `${sel} 验证码求解失败（x=${x}），可能图片加载异常`);
+  const box = await page.$eval(`${sel} .captcha-slider`, (el) => {
+    const r = el.getBoundingClientRect();
+    return { x: r.x, y: r.y, w: r.width, h: r.height };
+  });
+  const scale = box.w / 40;
+  const dx = Math.round(((x * 240) / 220) * scale);
+  const sx = box.x + box.w / 2;
+  const sy = box.y + box.h / 2;
+  await page.mouse.move(sx, sy);
+  await page.mouse.down();
+  const steps = 14;
+  for (let i = 1; i <= steps; i++) {
+    await page.mouse.move(sx + Math.round((dx * i) / steps), sy + ((i % 3) - 1));
+    await sleep(12);
+  }
+  await page.mouse.up();
+  await page.waitForFunction(
+    (rootSel) => {
+      const b = document.querySelector(`${rootSel} .sliderContainer`);
+      return b && b.classList.contains("sliderContainer_success");
+    },
+    { timeout: 8000 },
+    sel
+  );
+}
+
+/** 验证码接口边界：响应不带答案、错参数 400、无通行证 403、一次性通行证 */
+async function suiteCaptcha(browser) {
+  const issue = await http("/api/captcha/issue");
+  assertEqual(issue.status, 200, "发题状态码");
+  const d = issue.json || {};
+  assert(/^data:image\/jpeg;base64,/.test(d.bg || ""), "发题响应缺少背景图");
+  assert(/^data:image\/png;base64,/.test(d.piece || ""), "发题响应缺少拼图块");
+  assert(typeof d.y === "number", "发题响应缺少 y");
+  assert(typeof d.challenge === "string" && d.challenge.length === 32, "发题响应 challenge 格式异常");
+  assert(!("x" in d) && !("offset" in d), "响应里不应携带答案坐标");
+  assert(/no-store/.test(issue.headers.get("cache-control") || ""), "发题响应缺少 no-store");
+
+  const badOffset = await postJson("/api/captcha/check", {
+    challenge: d.challenge,
+    offset: 0,
+    trail: [0, 0, 0, 0, 0, 0],
+  });
+  assertEqual(badOffset.status, 400, "明显错误的偏移应 400");
+  const shortTrail = await postJson("/api/captcha/check", {
+    challenge: d.challenge,
+    offset: 100,
+    trail: [1, 2],
+  });
+  assertEqual(shortTrail.status, 400, "轨迹点不足应 400");
+  const badId = await postJson("/api/captcha/check", {
+    challenge: "not-a-valid-challenge",
+    offset: 100,
+    trail: [0, 0, 0, 0, 0, 0],
+  });
+  assertEqual(badId.status, 400, "非法 challenge 应 400");
+
+  // 没有通行证 / 伪造通行证，登录和反馈都必须挡在门外
+  const loginNo = await postJson("/api/login", { password: PASSWORD || "e2e-no-pass" });
+  assertEqual(loginNo.status, 403, "登录接口无通行证应 403");
+  const fbNo = await postJson("/api/feedback", { type: "bug", content: "e2e 没有通行证的反馈" });
+  assertEqual(fbNo.status, 403, "反馈接口无通行证应 403");
+  const fbFake = await postJson("/api/feedback", {
+    type: "bug",
+    content: "e2e 伪造通行证的反馈",
+    ticket: "0".repeat(32),
+    randstr: "0".repeat(16),
+    check: "0".repeat(16),
+  });
+  assertEqual(fbFake.status, 403, "反馈接口伪造通行证应 403");
+
+  // 浏览器里完成 求解 → 通行证 → 登录校验 → 复用同一通行证被拒
+  const { page, assertClean, reset } = await newPage(browser);
+  await page.goto(BASE + "/", { waitUntil: "networkidle2", timeout: 45000 });
+  reset();
+  await installSolver(page);
+  const flow = await page.evaluate(async (pw) => {
+    const pass = await window.__e2ePass();
+    if (!pass || !pass.ticket) return { error: pass };
+    const login = (p) =>
+      fetch("/api/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          password: pw,
+          remember: false,
+          ticket: p.ticket,
+          randstr: p.randstr,
+          check: p.check,
+        }),
+      });
+    const first = await login(pass);
+    const firstBody = await first.json().catch(() => ({}));
+    const reuse = await login(pass);
+    return { firstStatus: first.status, firstDetail: firstBody.detail || "", reuseStatus: reuse.status };
+  }, PASSWORD || "e2e-definitely-wrong");
+  assert(!flow.error, `页面内验证码流程失败：${JSON.stringify(flow.error)}`);
+  if (PASSWORD) {
+    assertEqual(flow.firstStatus, 200, "带通行证 + 正确密码应登录成功");
+  } else {
+    assertEqual(flow.firstStatus, 401, "带通行证 + 错误密码应返回 401");
+    assert(/密码/.test(flow.firstDetail), `密码错误提示异常：${flow.firstDetail}`);
+  }
+  assertEqual(flow.reuseStatus, 403, "同一通行证复用应被拒 403");
+  assertClean("验证码页面");
+  await page.evaluate(() => fetch("/api/logout", { method: "POST" })).catch(() => {});
+  await page.close();
+}
+
+/** 反馈弹窗：未过滑块被拦截 → 拖动通过 → 提交成功 */
+async function suiteFeedback(browser) {
+  const { page, assertClean, reset } = await newPage(browser);
+  await page.goto(BASE + "/", { waitUntil: "networkidle2", timeout: 45000 });
+  reset();
+  await installSolver(page);
+
+  await page.evaluate(() => {
+    const b = document.querySelector("#btnFeedback");
+    if (b) b.click();
+  });
+  await page.waitForFunction(() => {
+    const m = document.querySelector("#fbModal");
+    return m && m.classList.contains("open");
+  }, { timeout: 5000 });
+  await waitCaptchaReady(page, "#fbCaptcha");
+
+  await page.type("#fbContent", "e2e 反馈提交流程：未拖动滑块应先被拦截");
+  await page.click("#fbSubmit");
+  await sleep(300);
+  const tip = await page.$eval("#fbResult", (el) => el.textContent.trim());
+  assert(/滑块/.test(tip), `未过滑块应提示，实际：${tip || "(空)"}`);
+  const doneHidden = await page.evaluate(() => document.querySelector("#fbDone").hidden);
+  assert(doneHidden, "未过滑块不应进入提交成功态");
+
+  await passCaptcha(page, "#fbCaptcha");
+  await page.click("#fbSubmit");
+  await page.waitForFunction(() => {
+    const done = document.querySelector("#fbDone");
+    return done && !done.hidden;
+  }, { timeout: 15000 });
+  const fbId = await page.$eval("#fbNo", (el) => el.textContent.trim());
+  assert(fbId && fbId !== "—", `反馈提交后没有拿到编号：${fbId || "(空)"}`);
+  assertClean("反馈弹窗");
+  await shot(page, "feedback-done");
+
+  // 关闭后再次打开：通行证已作废，必须重新验证
+  await page.click("#fbDoneClose");
+  await sleep(300);
+  await page.evaluate(() => {
+    const b = document.querySelector("#btnFeedback");
+    if (b) b.click();
+  });
+  await page.waitForFunction(() => {
+    const m = document.querySelector("#fbModal");
+    return m && m.classList.contains("open");
+  }, { timeout: 5000 });
+  await waitCaptchaReady(page, "#fbCaptcha");
+  const reopened = await page.evaluate(() => ({
+    success: document.querySelector("#fbCaptcha .sliderContainer").classList.contains("sliderContainer_success"),
+    content: (document.querySelector("#fbContent") || {}).value,
+    doneHidden: document.querySelector("#fbDone").hidden,
+  }));
+  assert(!reopened.success, "再次打开反馈弹窗时不应保留上次的验证成功状态");
+  assertEqual(reopened.content, "", "再次打开反馈弹窗应清空上次填写的内容");
+  assert(reopened.doneHidden, "再次打开反馈弹窗应回到表单而不是成功页");
+
+  // 清理测试反馈
+  if (fbId && fbId !== "—" && PASSWORD) {
+    try {
+      await page.evaluate(
+        async (pw, fid) => {
+          const pass = await window.__e2ePass();
+          if (!pass || !pass.ticket) return;
+          const r = await fetch("/api/login", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              password: pw,
+              remember: false,
+              ticket: pass.ticket,
+              randstr: pass.randstr,
+              check: pass.check,
+            }),
+          });
+          if (r.ok) {
+            await fetch(`/api/admin/feedback/${encodeURIComponent(fid)}`, { method: "DELETE" });
+            await fetch("/api/logout", { method: "POST" });
+          }
+        },
+        PASSWORD,
+        fbId
+      );
+    } catch (_) {}
+  }
+  await page.evaluate(() => fetch("/api/logout", { method: "POST" })).catch(() => {});
+  await page.close();
+}
 
 /** 健康检查、静态资源、未登录后台不可访问、安全响应头 */
 async function suiteBasic() {
@@ -625,17 +956,45 @@ async function suiteProbe() {
 async function suiteAdmin(browser) {
   if (!PASSWORD) skip("未提供 APP_PASSWORD，跳过后台用例");
 
-  const wrong = await postJson("/api/login", { password: "e2e-definitely-wrong" });
-  assertEqual(wrong.status, 401, `错误密码应 401，实际 ${wrong.status}`);
+  const loginPage = await http("/login");
+  if (loginPage.status === 404) skip("后台未启用（/login 不存在）");
+
+  // 不带滑块通行证的登录请求一律 403
+  const noPass = await postJson("/api/login", { password: "e2e-definitely-wrong" });
+  assertEqual(noPass.status, 403, `无通行证登录应 403，实际 ${noPass.status}`);
 
   const { page, assertClean, reset } = await newPage(browser);
+  // 其它套件可能已建立过后台会话；有会话访问 /login 会被直接重定向到 /admin
+  const cdp = await page.createCDPSession();
+  await cdp.send("Network.clearBrowserCookies");
   await page.goto(BASE + "/login", { waitUntil: "networkidle2", timeout: 45000 });
   reset();
-  const loginStatus = await page.evaluate(() => document.querySelector("form") ? 200 : 404);
-  if (loginStatus === 404) skip("后台未启用（/login 不存在）");
+  await waitCaptchaReady(page, "#loginCaptcha");
 
-  await page.type('input[type="password"]', PASSWORD);
-  await page.keyboard.press("Enter");
+  // 没拖滑块直接点登录：前端应拦下并提示
+  await page.type("#pw", "e2e-definitely-wrong");
+  await page.click("#submit");
+  await sleep(300);
+  const tip = await page.$eval("#err", (el) => el.textContent.trim());
+  assert(/滑块/.test(tip), `未过滑块应提示先验证，实际：${tip || "(空)"}`);
+  assertEqual(await page.evaluate(() => location.pathname), "/login", "未过滑块不应发起登录跳转");
+
+  // 过滑块 + 错误密码：服务端应返回 401 文案，且验证码自动换新题
+  await passCaptcha(page, "#loginCaptcha");
+  await page.click("#submit");
+  await page.waitForFunction(
+    () => /密码不正确|密码错误/.test((document.querySelector("#err") || {}).textContent || ""),
+    { timeout: 10000 }
+  );
+  await waitCaptchaReady(page, "#loginCaptcha");
+
+  // 再拖一次新题 + 正确密码：进入后台
+  await passCaptcha(page, "#loginCaptcha");
+  await page.$eval("#pw", (el) => {
+    el.value = "";
+  });
+  await page.type("#pw", PASSWORD);
+  await page.click("#submit");
   await page.waitForFunction(() => location.pathname === "/admin", { timeout: 15000 });
   await page.waitForSelector(".acc-head", { timeout: 10000 });
 
@@ -707,6 +1066,8 @@ async function getCookie(page) {
 
   const suites = [
     ["basic", "基础：健康检查与静态资源", () => suiteBasic()],
+    ["captcha", "验证码：接口边界与一次性通行证", () => suiteCaptcha(browser)],
+    ["feedback", "反馈：弹窗验证码与提交", () => suiteFeedback(browser)],
     ["desktop", "桌面：12 个视图", () => suiteDesktop(browser)],
     ["mobile", "移动：390 / 320 宽度", () => suiteMobile(browser)],
     ["diag", "诊断与分享", () => suiteDiag(browser)],

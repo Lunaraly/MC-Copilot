@@ -1,4 +1,4 @@
-/* MC Copilot 前端 v1.8.7 · 此版本号与 main.py 的 app.version 同步，发版时一起改 */
+/* MC Copilot 前端 v1.8.8 · 此版本号与 main.py 的 app.version 同步，发版时一起改 */
 (() => {
   const $ = (sel, root = document) => root.querySelector(sel);
   const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
@@ -2117,6 +2117,7 @@ max-players=100
   /* ---------------- 意见反馈 ---------------- */
   const FB_TYPE_LABEL = { bug: "问题反馈", idea: "功能建议", content: "内容纠错", other: "其他" };
   let fbType = "bug";
+  let fbCaptcha = null;
 
   function setFbType(type) {
     fbType = FB_TYPE_LABEL[type] ? type : "bug";
@@ -2150,6 +2151,7 @@ max-players=100
     setFbType("bug");
     $("#fbSub").textContent = "用一句话说说遇到的问题，或者你希望加什么功能";
     updateFbCount();
+    if (fbCaptcha) fbCaptcha.invalidate();
   }
 
   function openFeedback() {
@@ -2159,6 +2161,7 @@ max-players=100
     modal.classList.add("open");
     modal.setAttribute("aria-hidden", "false");
     document.body.classList.add("fb-open");
+    if (fbCaptcha) fbCaptcha.ensureLoaded();
     // 手机不自动聚焦，否则底部抽屉会被键盘顶起来
     if (!isMobile()) setTimeout(() => $("#fbContent").focus(), 120);
   }
@@ -2187,6 +2190,16 @@ max-players=100
       return;
     }
 
+    const pass = fbCaptcha ? fbCaptcha.getToken() : null;
+    if (fbCaptcha && !pass) {
+      out.className = "test-result err";
+      out.textContent = "请先拖动滑块完成验证";
+      if (fbCaptcha.el && fbCaptcha.el.scrollIntoView) {
+        fbCaptcha.el.scrollIntoView({ block: "nearest", behavior: "smooth" });
+      }
+      return;
+    }
+
     const btn = $("#fbSubmit");
     btn.disabled = true;
     btn.textContent = "提交中…";
@@ -2204,14 +2217,20 @@ max-players=100
           ua: navigator.userAgent,
           viewport: `${window.innerWidth}x${window.innerHeight}`,
           website: $("#fbWebsite").value,
+          ticket: pass ? pass.ticket : "",
+          randstr: pass ? pass.randstr : "",
+          check: pass ? pass.check : "",
         }),
       });
+      if (fbCaptcha) fbCaptcha.invalidate();
       $("#fbNo").textContent = r.id || "—";
       $("#fbSub").textContent = "这条反馈已进入待处理列表";
       $("#fbForm").hidden = true;
       $("#fbDone").hidden = false;
       $("#fbDoneClose").focus();
     } catch (err) {
+      // 通行证一次有效，提交失败也换一道新题，避免拿作废的通行证反复提交
+      if (fbCaptcha) fbCaptcha.reset();
       out.className = "test-result err";
       out.textContent = err.message || "提交失败，请稍后再试";
     } finally {
@@ -2229,6 +2248,11 @@ max-players=100
         openFeedback();
       }
     });
+    const fbCapBox = $("#fbCaptcha");
+    if (fbCapBox && window.SliderCaptcha) {
+      // 打开弹窗时才发题，不拖慢首页首屏
+      fbCaptcha = new SliderCaptcha(fbCapBox, { autoLoad: false });
+    }
     modal.addEventListener("click", (e) => { if (e.target === modal) closeFeedback(); });
     $("#fbClose").addEventListener("click", closeFeedback);
     $("#fbCancel").addEventListener("click", closeFeedback);

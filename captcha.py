@@ -1,0 +1,308 @@
+"""滑动拼图验证码：发题、校验与一次性通行证。
+
+移植自随包提供的 PHP + GD 实现（Canvas 绘制拼图的同一套形状与配色），
+供后台登录与前台反馈两个接口使用。
+
+题目与通行证只保存在进程内存（当前部署为单 worker）：服务重启后旧题目失效，
+用户重新拖一次滑块即可。所有状态都在锁内读写，接口是同步函数，会在线程池里执行。
+"""
+from __future__ import annotations
+
+import base64
+import hmac
+import io
+import os
+import secrets
+import threading
+import time
+from typing import Any
+
+from PIL import Image, ImageChops, ImageDraw, ImageFilter
+
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+ASSETS_DIR = os.path.join(BASE_DIR, "assets", "captcha")
+
+# 可调参数，与 PHP 版保持一致
+TOLERANCE = 3  # 拼图对齐容差（像素）
+MAX_TRIES = 3  # 单道题最多校验次数
+TTL = 120  # 单道题有效期（秒）
+MIN_ELAPSED = 0.4  # 最短答题耗时（秒），过快视为脚本
+ISSUE_LIMIT = 60  # 同一 IP 每 10 分钟最多发题次数
+CHECK_LIMIT = 120  # 同一 IP 每 10 分钟最多校验次数
+WINDOW = 600  # 限流统计窗口（秒）
+MAX_CHALLENGES = 5  # 同一 IP 同时保留的题目数
+PASS_TTL = 120  # 通行证有效期（秒）
+MAX_TRAIL = 800  # 轨迹最多点数
+MAX_CHALLENGES_TOTAL = 3000  # 全局题目上限，防内存被刷爆
+MAX_PASSES_TOTAL = 3000
+
+WIDTH = 278
+HEIGHT = 170
+SIDE = 42
+RADIUS = 9
+MIN_X, MAX_X = 60, 190
+MIN_Y, MAX_Y = 28, 110
+
+
+class CaptchaError(Exception):
+    """校验失败。对外只给统一文案，不暴露具体原因。"""
+
+
+class CaptchaRateError(CaptchaError):
+    """触发频率限制。"""
+
+
+_lock = threading.Lock()
+_challenges: dict[str, dict[str, Any]] = {}
+_passes: dict[str, dict[str, Any]] = {}
+_rates: dict[str, list[float]] = {}
+_bg_cache: dict[str, Image.Image] = {}
+_last_prune = 0.0
+
+# 洞与拼图块的配色查找表，和 PHP 里的 round(c * k + b) 一致
+_HOLE_LUT = [min(255, int(round(v * 0.3 + 70))) for v in range(256)]
+_HOLE_EDGE_LUT = [min(255, int(round(v * 0.45 + 140))) for v in range(256)]
+_PIECE_EDGE_LUT = [min(255, int(round(v * 0.35 + 166))) for v in range(256)]
+# Pillow 对 RGB 图要求查找表覆盖三个通道
+_HOLE_LUT3 = _HOLE_LUT * 3
+_HOLE_EDGE_LUT3 = _HOLE_EDGE_LUT * 3
+_PIECE_EDGE_LUT3 = _PIECE_EDGE_LUT * 3
+
+
+def _bg_files() -> list[str]:
+    try:
+        names = [n for n in os.listdir(ASSETS_DIR) if n.lower().endswith(".jpg")]
+    except OSError:
+        return []
+    names.sort()
+    return [os.path.join(ASSETS_DIR, n) for n in names]
+
+
+def _load_bg(path: str) -> Image.Image:
+    img = _bg_cache.get(path)
+    if img is not None:
+        return img
+    with Image.open(path) as src:
+        img = src.convert("RGB").resize((WIDTH, HEIGHT), Image.LANCZOS)
+    # 背景图总数有限（几十张），缓存缩放过的小图省掉重复解码
+    if len(_bg_cache) >= 96:
+        _bg_cache.clear()
+    _bg_cache[path] = img
+    return img
+
+
+def _shape_mask(x: int, y: int) -> Image.Image:
+    """拼图遮罩：正方形、上方凸起、右侧凸起、左侧凹口。255 为实心。"""
+    mask = Image.new("L", (WIDTH, HEIGHT), 0)
+    draw = ImageDraw.Draw(mask)
+    draw.rectangle((x, y, x + SIDE - 1, y + SIDE - 1), fill=255)
+    top_cx, top_cy = x + SIDE // 2, y - RADIUS + 2
+    draw.ellipse((top_cx - RADIUS, top_cy - RADIUS, top_cx + RADIUS, top_cy + RADIUS), fill=255)
+    right_cx, right_cy = x + SIDE + RADIUS - 2, y + SIDE // 2
+    draw.ellipse((right_cx - RADIUS, right_cy - RADIUS, right_cx + RADIUS, right_cy + RADIUS), fill=255)
+    # 左侧凹口：圆心落在正方形左边缘上，挖掉右半圆
+    notch_cx, notch_cy = x, y + SIDE // 2
+    draw.ellipse((notch_cx - RADIUS, notch_cy - RADIUS, notch_cx + RADIUS, notch_cy + RADIUS), fill=0)
+    return mask
+
+
+def _compose(clean: Image.Image, mask: Image.Image, x: int, y: int) -> tuple[bytes, bytes, int]:
+    """按遮罩挖洞并切出拼图块，返回 (背景 jpeg, 拼图块 png, 缺口左边缘 x)。"""
+    eroded = mask.filter(ImageFilter.MinFilter(3))
+    edge = ImageChops.subtract(mask, eroded)
+
+    hole = clean.point(_HOLE_LUT3)
+    hole_edge = hole.point(_HOLE_EDGE_LUT3)
+    hole_full = Image.composite(hole_edge, hole, edge)
+    display = Image.composite(hole_full, clean, mask)
+
+    piece_edge = clean.point(_PIECE_EDGE_LUT3)
+    piece_rgb = Image.composite(piece_edge, clean, edge)
+    bbox = mask.getbbox()
+    if not bbox:
+        raise CaptchaError("验证码生成失败")
+    min_x, piece_w = bbox[0], bbox[2] - bbox[0]
+    piece_rgb = piece_rgb.crop((min_x, 0, min_x + piece_w, HEIGHT))
+    piece_mask = mask.crop((min_x, 0, min_x + piece_w, HEIGHT))
+    piece = Image.composite(piece_rgb.convert("RGBA"), Image.new("RGBA", piece_rgb.size, (0, 0, 0, 0)), piece_mask)
+
+    bg_buf = io.BytesIO()
+    display.save(bg_buf, format="JPEG", quality=82)
+    piece_buf = io.BytesIO()
+    piece.save(piece_buf, format="PNG", optimize=True)
+    if not bg_buf.getvalue() or not piece_buf.getvalue():
+        raise CaptchaError("验证码生成失败")
+    return bg_buf.getvalue(), piece_buf.getvalue(), min_x
+
+
+def _rate_allow(bucket: str, ip: str, limit: int, now: float) -> bool:
+    key = f"{bucket}|{ip}"
+    hits = [t for t in _rates.get(key, []) if now - t < WINDOW]
+    if len(hits) >= limit:
+        _rates[key] = hits
+        return False
+    hits.append(now)
+    _rates[key] = hits
+    if len(_rates) > 2000:
+        for old in [k for k, v in _rates.items() if not v or now - v[-1] >= WINDOW][:500]:
+            _rates.pop(old, None)
+    return True
+
+
+def _prune_locked(now: float) -> None:
+    global _last_prune
+    if now - _last_prune < 30:
+        return
+    _last_prune = now
+    for cid in [k for k, v in _challenges.items() if now - v["issued"] > TTL]:
+        _challenges.pop(cid, None)
+    for tid in [k for k, v in _passes.items() if now - v["time"] > PASS_TTL]:
+        _passes.pop(tid, None)
+    # 极端情况下仍超上限时，按时间丢弃最旧的一部分
+    if len(_challenges) > MAX_CHALLENGES_TOTAL:
+        for cid in sorted(_challenges, key=lambda k: _challenges[k]["issued"])[: len(_challenges) - MAX_CHALLENGES_TOTAL]:
+            _challenges.pop(cid, None)
+    if len(_passes) > MAX_PASSES_TOTAL:
+        for tid in sorted(_passes, key=lambda k: _passes[k]["time"])[: len(_passes) - MAX_PASSES_TOTAL]:
+            _passes.pop(tid, None)
+
+
+def _drop_oldest_for_ip_locked(ip: str) -> None:
+    mine = [(v["issued"], cid) for cid, v in _challenges.items() if v.get("ip") == ip]
+    while len(mine) >= MAX_CHALLENGES:
+        mine.sort()
+        _challenges.pop(mine.pop(0)[1], None)
+
+
+def issue(ip: str) -> dict[str, Any]:
+    """发一道新题。返回 {bg, piece, y, challenge}，答案只留在服务端。"""
+    now = time.time()
+    files = _bg_files()
+    if not files:
+        raise CaptchaError("验证码背景图缺失")
+
+    with _lock:
+        _prune_locked(now)
+        if not _rate_allow("issue", ip, ISSUE_LIMIT, now):
+            raise CaptchaRateError("验证码获取过于频繁，请稍后再试")
+
+    last_exc: Exception | None = None
+    for _ in range(3):
+        try:
+            path = files[secrets.randbelow(len(files))]
+            x = MIN_X + secrets.randbelow(MAX_X - MIN_X + 1)
+            y = MIN_Y + secrets.randbelow(MAX_Y - MIN_Y + 1)
+            clean = _load_bg(path).copy()
+            mask = _shape_mask(x, y)
+            bg_raw, piece_raw, min_x = _compose(clean, mask, x, y)
+            if min_x < 40 or min_x > 210 or min_x > WIDTH:
+                continue
+            break
+        except CaptchaError as exc:
+            last_exc = exc
+        except Exception as exc:  # noqa: BLE001 图片损坏等意外都按生成失败处理
+            last_exc = exc
+    else:
+        raise CaptchaError("验证码生成失败") from last_exc
+
+    challenge = secrets.token_hex(16)
+    with _lock:
+        _prune_locked(now)
+        _drop_oldest_for_ip_locked(ip)
+        _challenges[challenge] = {"x": int(min_x), "issued": now, "tries": 0, "ip": ip}
+
+    return {
+        "bg": "data:image/jpeg;base64," + base64.b64encode(bg_raw).decode("ascii"),
+        "piece": "data:image/png;base64," + base64.b64encode(piece_raw).decode("ascii"),
+        "y": int(y),
+        "challenge": challenge,
+    }
+
+
+def _trail_ok(trail: Any) -> bool:
+    if not isinstance(trail, list) or not (5 <= len(trail) <= MAX_TRAIL):
+        return False
+    for point in trail:
+        if isinstance(point, bool) or not isinstance(point, (int, float)):
+            return False
+        if not (-120 <= int(point) <= 120):
+            return False
+    return True
+
+
+def check(ip: str, challenge: Any, offset: Any, trail: Any) -> dict[str, Any]:
+    """核对滑动偏移与轨迹，通过后签发一次性通行证。"""
+    if not isinstance(challenge, str) or len(challenge) != 32:
+        raise CaptchaError("验证失败，请重试")
+    try:
+        int(challenge, 16)
+    except ValueError:
+        raise CaptchaError("验证失败，请重试")
+
+    now = time.time()
+    with _lock:
+        _prune_locked(now)
+        if not _rate_allow("check", ip, CHECK_LIMIT, now):
+            raise CaptchaRateError("验证过于频繁，请稍后再试")
+
+        item = _challenges.get(challenge)
+        if not item or item.get("ip") != ip:
+            raise CaptchaError("验证失败，请重试")
+
+        item["tries"] = int(item.get("tries") or 0) + 1
+        if item["tries"] > MAX_TRIES:
+            _challenges.pop(challenge, None)
+            raise CaptchaError("验证失败，请重试")
+
+        elapsed = now - float(item["issued"])
+        if elapsed > TTL:
+            _challenges.pop(challenge, None)
+            raise CaptchaError("验证已过期，请重试")
+
+        ok = (
+            elapsed >= MIN_ELAPSED
+            and _trail_ok(trail)
+            and isinstance(offset, (int, float))
+            and not isinstance(offset, bool)
+            and 0 <= int(offset) <= WIDTH
+            and abs(int(offset) - int(item["x"])) <= TOLERANCE
+        )
+        if not ok:
+            if item["tries"] >= MAX_TRIES:
+                _challenges.pop(challenge, None)
+            raise CaptchaError("验证失败，请重试")
+
+        _challenges.pop(challenge, None)
+        ticket = secrets.token_hex(16)
+        randstr = secrets.token_hex(8)
+        token_check = secrets.token_hex(8)
+        _passes[ticket] = {"randstr": randstr, "check": token_check, "time": now, "ip": ip}
+        if len(_passes) > MAX_PASSES_TOTAL:
+            _prune_locked(now)
+
+    return {"ok": True, "ticket": ticket, "randstr": randstr, "check": token_check, "spliced": 1}
+
+
+def _str_field(value: Any) -> str:
+    return value if isinstance(value, str) and len(value) <= 64 else ""
+
+
+def verify_pass(ip: str, ticket: Any, randstr: Any, check_code: Any) -> bool:
+    """校验并作废一次性通行证。无论成功失败，只要 ticket 命中就立即销毁。"""
+    ticket = _str_field(ticket)
+    randstr = _str_field(randstr)
+    check_code = _str_field(check_code)
+    if not ticket or not randstr or not check_code:
+        return False
+
+    now = time.time()
+    with _lock:
+        item = _passes.pop(ticket, None)
+        if not item:
+            return False
+        _prune_locked(now)
+    if now - float(item["time"]) > PASS_TTL:
+        return False
+    if item.get("ip") != ip:
+        return False
+    return hmac.compare_digest(item["randstr"], randstr) and hmac.compare_digest(item["check"], check_code)

@@ -25,6 +25,7 @@ from starlette.datastructures import UploadFile as FormUploadFile
 import ai
 import analysis_store
 import audit
+import captcha
 import configcheck
 import crash as crash_report
 import diagnostics
@@ -64,7 +65,7 @@ async def _lifespan(_app: FastAPI):
 
 app = FastAPI(
     title="MC Copilot",
-    version="1.8.7",
+    version="1.8.8",
     docs_url="/api/docs",
     redoc_url=None,
     lifespan=_lifespan,
@@ -733,6 +734,39 @@ def robots(request: Request) -> Response:
     )
 
 
+@app.get("/api/captcha/issue")
+def captcha_issue(request: Request) -> JSONResponse:
+    """发一道滑块拼图题。答案只留在服务端，响应里不带。"""
+    try:
+        data = captcha.issue(_client_ip(request))
+    except captcha.CaptchaRateError as exc:
+        raise HTTPException(429, str(exc))
+    except captcha.CaptchaError as exc:
+        raise HTTPException(503, str(exc))
+    resp = JSONResponse(data)
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
+
+
+@app.post("/api/captcha/check")
+def captcha_check(request: Request, payload: dict[str, Any]) -> JSONResponse:
+    """核对滑动偏移与轨迹，通过后签发一次性通行证。"""
+    try:
+        data = captcha.check(
+            _client_ip(request),
+            payload.get("challenge"),
+            payload.get("offset"),
+            payload.get("trail"),
+        )
+    except captcha.CaptchaRateError as exc:
+        raise HTTPException(429, str(exc))
+    except captcha.CaptchaError as exc:
+        raise HTTPException(400, str(exc))
+    resp = JSONResponse(data)
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
+
+
 @app.post("/api/feedback")
 async def submit_feedback(request: Request) -> JSONResponse:
     """访客意见反馈。前台公开，按 IP 单独限流。"""
@@ -753,6 +787,12 @@ async def submit_feedback(request: Request) -> JSONResponse:
     # 隐藏字段被填说明是脚本，直接当成功丢给客户端，不写入也不提示
     if str(payload.get("website") or "").strip():
         return JSONResponse({"ok": True, "id": "ok"})
+
+    # 反馈面向所有人开放，靠滑块挡住机器提交；通行证一次有效，失败也要重新验证
+    if not captcha.verify_pass(
+        _client_ip(request), payload.get("ticket"), payload.get("randstr"), payload.get("check")
+    ):
+        raise HTTPException(403, "请先完成滑块验证")
 
     try:
         item, created = feedback.add(payload, _client_ip(request))
@@ -1241,6 +1281,10 @@ async def login(request: Request, payload: dict[str, Any]) -> Response:
         return JSONResponse({"ok": True, "redirect": "/admin"})
 
     ip = _client_ip(request)
+    # 先过人机验证再谈密码，通行证一次有效，密码对错都会作废
+    if not captcha.verify_pass(ip, payload.get("ticket"), payload.get("randstr"), payload.get("check")):
+        raise HTTPException(403, "请先完成滑块验证")
+
     now = time.time()
     fails = [t for t in _login_fails.get(ip, []) if now - t < _LOGIN_WINDOW]
     if fails:
