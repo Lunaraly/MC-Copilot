@@ -67,7 +67,7 @@ async def _lifespan(_app: FastAPI):
 
 app = FastAPI(
     title="MC Copilot",
-    version="1.9.2",
+    version="1.9.3",
     docs_url="/api/docs",
     redoc_url=None,
     lifespan=_lifespan,
@@ -180,8 +180,8 @@ def _public_ip(value: str) -> bool:
     return ip.is_global
 
 
-def _client_ip(request: Request) -> str:
-    """取真实客户端 IP。
+def _raw_client_ip(request: Request) -> str:
+    """取真实客户端 IP（未经规范化，调用方通常应使用 _client_ip）。
 
     链路是「EdgeOne → nginx → uvicorn」：
     - nginx 的 X-Real-IP 是 $remote_addr，即 CDN 节点 IP，不是用户
@@ -204,6 +204,12 @@ def _client_ip(request: Request) -> str:
     if _valid_ip(real):
         return real
     return request.client.host if request.client else "unknown"
+
+
+def _client_ip(request: Request) -> str:
+    """真实客户端 IP 的规范化形式（IPv6 压缩、小写），与封禁名单和会话追踪保持一致。"""
+    raw = _raw_client_ip(request)
+    return bans.normalize(raw) or raw
 
 
 PBKDF2_ALGO = "pbkdf2-sha256"
@@ -305,12 +311,6 @@ def _ban_exempt(path: str) -> bool:
     return norm.startswith(("/api/admin", "/api/settings", "/admin/", "/static/", "/site-assets/"))
 
 
-def _guard_ip(request: Request) -> str:
-    """中间件统一使用的客户端 IP：与封禁名单同样的规范化形式（IPv6 压缩、小写）。"""
-    raw = _client_ip(request)
-    return bans.normalize(raw) or raw
-
-
 def _banned_response(request: Request) -> Response:
     """被封禁 IP 访问公开页面或接口时的统一拒绝响应。"""
     if request.url.path.startswith("/api/"):
@@ -362,7 +362,7 @@ async def guard(request: Request, call_next):
 
     ip = ""
     if not _ban_exempt(path):
-        ip = _guard_ip(request)
+        ip = _client_ip(request)
         if bans.is_banned(ip):
             return _banned_response(request)
 
@@ -375,7 +375,7 @@ async def guard(request: Request, call_next):
             track = False
     if track:
         if not ip:
-            ip = _guard_ip(request)
+            ip = _client_ip(request)
         evt = sessions.begin(
             ip,
             path,
@@ -386,7 +386,7 @@ async def guard(request: Request, call_next):
 
     if request.method == "POST" and path.startswith("/api/"):
         if not ip:
-            ip = _guard_ip(request)
+            ip = _client_ip(request)
         # 每个接口单独计数。之前共用同一个桶，聊天、诊断这些 POST 会挤占
         # 反馈的 5 次/分钟配额，反馈就容易被误伤成 429。
         if path == "/api/chat":
@@ -849,12 +849,15 @@ def captcha_check(request: Request, payload: dict[str, Any]) -> JSONResponse:
             payload.get("challenge"),
             payload.get("offset"),
             payload.get("trail"),
+            trail_x=payload.get("trailX"),
+            scope=payload.get("scope"),
         )
     except captcha.CaptchaRateError as exc:
         _sess_note(request, detail="验证码校验触发限流", risk=1)
         raise HTTPException(429, str(exc))
     except captcha.CaptchaError as exc:
-        _sess_note(request, detail="验证码校验未通过", risk=1)
+        # 普通用户拖偏一次很常见，只记明细不标风险；频繁失败会先撞上校验限流再标风险
+        _sess_note(request, detail="验证码校验未通过")
         raise HTTPException(400, str(exc))
     resp = JSONResponse(data)
     resp.headers["Cache-Control"] = "no-store"
@@ -885,7 +888,7 @@ async def submit_feedback(request: Request) -> JSONResponse:
 
     # 反馈面向所有人开放，靠滑块挡住机器提交；通行证一次有效，失败也要重新验证
     if not captcha.verify_pass(
-        _client_ip(request), payload.get("ticket"), payload.get("randstr"), payload.get("check")
+        _client_ip(request), payload.get("ticket"), payload.get("randstr"), payload.get("check"), "feedback"
     ):
         _sess_note(request, detail="提交反馈未通过滑块验证", risk=1)
         raise HTTPException(403, "请先完成滑块验证")
@@ -1026,7 +1029,7 @@ def admin_sessions(limit: int = 60) -> dict[str, Any]:
 async def admin_ban_create(request: Request, payload: dict[str, Any]) -> dict[str, Any]:
     """封禁 IP：提交前必须完成滑块验证，通行证一次有效。"""
     current = _client_ip(request)
-    if not captcha.verify_pass(current, payload.get("ticket"), payload.get("randstr"), payload.get("check")):
+    if not captcha.verify_pass(current, payload.get("ticket"), payload.get("randstr"), payload.get("check"), "ban"):
         raise HTTPException(403, "请先完成滑块验证")
 
     target = bans.normalize(payload.get("ip"))
@@ -1443,7 +1446,7 @@ async def login(request: Request, payload: dict[str, Any]) -> Response:
 
     ip = _client_ip(request)
     # 先过人机验证再谈密码，通行证一次有效，密码对错都会作废
-    if not captcha.verify_pass(ip, payload.get("ticket"), payload.get("randstr"), payload.get("check")):
+    if not captcha.verify_pass(ip, payload.get("ticket"), payload.get("randstr"), payload.get("check"), "login"):
         raise HTTPException(403, "请先完成滑块验证")
 
     now = time.time()

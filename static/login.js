@@ -67,6 +67,7 @@
         pass = await SliderCaptcha.verify({
           title: "管理员登录验证",
           subtitle: "拖动滑块完成拼图，验证通过后将继续登录",
+          scope: "login",
         });
       } else {
         showError("验证组件加载失败，请刷新页面后重试");

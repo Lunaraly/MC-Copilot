@@ -11,6 +11,7 @@ from __future__ import annotations
 import base64
 import hmac
 import io
+import math
 import os
 import secrets
 import threading
@@ -35,6 +36,8 @@ PASS_TTL = 120  # 通行证有效期（秒）
 MAX_TRAIL = 800  # 轨迹最多点数
 MAX_CHALLENGES_TOTAL = 3000  # 全局题目上限，防内存被刷爆
 MAX_PASSES_TOTAL = 3000
+# 通行证按用途隔离，不同业务接口只认自己签发的那一类
+SCOPES = ("login", "feedback", "ban")
 
 WIDTH = 278
 HEIGHT = 170
@@ -219,24 +222,74 @@ def issue(ip: str) -> dict[str, Any]:
     }
 
 
+def _number(value: Any, low: float, high: float) -> int | None:
+    """校验有限数值并取整；bool、字符串、NaN、Infinity 都视为非法。"""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    try:
+        f = float(value)
+    except (OverflowError, ValueError):
+        return None
+    if not math.isfinite(f) or f < low or f > high:
+        return None
+    return int(f)
+
+
 def _trail_ok(trail: Any) -> bool:
     if not isinstance(trail, list) or not (5 <= len(trail) <= MAX_TRAIL):
         return False
     for point in trail:
-        if isinstance(point, bool) or not isinstance(point, (int, float)):
-            return False
-        if not (-120 <= int(point) <= 120):
+        if _number(point, -120, 120) is None:
             return False
     return True
 
 
-def check(ip: str, challenge: Any, offset: Any, trail: Any) -> dict[str, Any]:
-    """核对滑动偏移与轨迹，通过后签发一次性通行证。"""
+def _trail_x_ok(trail_x: Any, offset: int, expected_len: int) -> bool:
+    """横向轨迹：与纵向轨迹等长、范围合法、总体向前、终点与提交的 offset 一致。
+
+    人手动拖动时会有少量回拉，这里按「相对历史峰值的累计回退量」判断：
+    小幅抖动可接受，明显来回拉扯（如先拖到终点又拉回再拖过去）会被拒。
+    不强制从 0 开始，但要求峰值覆盖终点，避免随手构造一条无关数组蒙混。
+    """
+    if not isinstance(trail_x, list) or len(trail_x) != expected_len:
+        return False
+    if not (5 <= len(trail_x) <= MAX_TRAIL):
+        return False
+    peak = 0.0
+    pullback = 0.0
+    last = 0.0
+    for value in trail_x:
+        if _number(value, -2, WIDTH + 2) is None:
+            return False
+        num = float(value)
+        if num < peak:
+            pullback += peak - num
+        else:
+            peak = num
+        last = num
+    if pullback > max(12.0, offset * 0.25):
+        return False
+    if abs(last - offset) > TOLERANCE:
+        return False
+    return peak >= offset - TOLERANCE
+
+
+def check(
+    ip: str,
+    challenge: Any,
+    offset: Any,
+    trail: Any,
+    trail_x: Any = None,
+    scope: Any = "",
+) -> dict[str, Any]:
+    """核对滑动偏移、轨迹与用途，通过后签发一次性通行证。"""
     if not isinstance(challenge, str) or len(challenge) != 32:
         raise CaptchaError("验证失败，请重试")
     try:
         int(challenge, 16)
     except ValueError:
+        raise CaptchaError("验证失败，请重试")
+    if not isinstance(scope, str) or scope not in SCOPES:
         raise CaptchaError("验证失败，请重试")
 
     now = time.time()
@@ -259,13 +312,14 @@ def check(ip: str, challenge: Any, offset: Any, trail: Any) -> dict[str, Any]:
             _challenges.pop(challenge, None)
             raise CaptchaError("验证已过期，请重试")
 
+        offset_val = _number(offset, 0, WIDTH)
+        trail_len = len(trail) if isinstance(trail, list) else 0
         ok = (
             elapsed >= MIN_ELAPSED
             and _trail_ok(trail)
-            and isinstance(offset, (int, float))
-            and not isinstance(offset, bool)
-            and 0 <= int(offset) <= WIDTH
-            and abs(int(offset) - int(item["x"])) <= TOLERANCE
+            and offset_val is not None
+            and abs(offset_val - int(item["x"])) <= TOLERANCE
+            and _trail_x_ok(trail_x, offset_val if offset_val is not None else 0, trail_len)
         )
         if not ok:
             if item["tries"] >= MAX_TRIES:
@@ -276,7 +330,13 @@ def check(ip: str, challenge: Any, offset: Any, trail: Any) -> dict[str, Any]:
         ticket = secrets.token_hex(16)
         randstr = secrets.token_hex(8)
         token_check = secrets.token_hex(8)
-        _passes[ticket] = {"randstr": randstr, "check": token_check, "time": now, "ip": ip}
+        _passes[ticket] = {
+            "randstr": randstr,
+            "check": token_check,
+            "time": now,
+            "ip": ip,
+            "scope": scope,
+        }
         if len(_passes) > MAX_PASSES_TOTAL:
             _prune_locked(now)
 
@@ -287,7 +347,7 @@ def _str_field(value: Any) -> str:
     return value if isinstance(value, str) and len(value) <= 64 else ""
 
 
-def verify_pass(ip: str, ticket: Any, randstr: Any, check_code: Any) -> bool:
+def verify_pass(ip: str, ticket: Any, randstr: Any, check_code: Any, scope: str) -> bool:
     """校验并作废一次性通行证。无论成功失败，只要 ticket 命中就立即销毁。"""
     ticket = _str_field(ticket)
     randstr = _str_field(randstr)
@@ -304,5 +364,7 @@ def verify_pass(ip: str, ticket: Any, randstr: Any, check_code: Any) -> bool:
     if now - float(item["time"]) > PASS_TTL:
         return False
     if item.get("ip") != ip:
+        return False
+    if item.get("scope") != scope:
         return False
     return hmac.compare_digest(item["randstr"], randstr) and hmac.compare_digest(item["check"], check_code)

@@ -23,6 +23,9 @@
     failedText: "请再试一次",
     successText: "验证成功",
     loadFailedText: "加载失败，点击右上角刷新",
+    rateLimitText: "操作过于频繁，请稍后再试",
+    // 通行证用途，与服务端校验接口的 scope 对应：login / feedback / ban
+    scope: "",
     autoLoad: true,
     // 与服务端参考实现保持一致：通过后自动换下一题，避免通行证被重复使用
     autoResetOnSuccess: true,
@@ -30,6 +33,19 @@
     onSuccess: null,
     onFail: null,
   };
+
+  function readJson(res) {
+    if (res.ok) return res.json();
+    return res
+      .json()
+      .catch(() => ({}))
+      .then((data) => {
+        const err = new Error(`HTTP ${res.status}`);
+        err.status = res.status;
+        err.detail = data && typeof data.detail === "string" ? data.detail : "";
+        throw err;
+      });
+  }
 
   const REFRESH_SVG =
     '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' +
@@ -55,6 +71,7 @@
       this.originX = 0;
       this.originY = 0;
       this.trail = [];
+      this.trailX = [];
 
       this._build();
       this._bind();
@@ -218,6 +235,7 @@
       this.dragging = false;
       this.moveX = -1;
       this.trail = [];
+      this.trailX = [];
     }
 
     /* ---------------- 发题与绘制 ---------------- */
@@ -248,10 +266,7 @@
         credentials: "same-origin",
         signal: ctrl.signal,
       })
-        .then((res) => {
-          if (!res.ok) throw new Error(`HTTP ${res.status}`);
-          return res.json();
-        })
+        .then(readJson)
         .then((data) => {
           clearTimeout(timer);
           if (stamp !== this.stamp) return null;
@@ -260,13 +275,15 @@
           }
           return this._paint(data, stamp);
         })
-        .catch(() => {
+        .catch((err) => {
           clearTimeout(timer);
           if (stamp !== this.stamp) return;
           this.loading = false;
           this.loaded = false;
           this.challenge = "";
-          this._setText(this.opts.loadFailedText, false, true);
+          const limited = err && err.status === 429;
+          const msg = limited ? err.detail || this.opts.rateLimitText : this.opts.loadFailedText;
+          this._setText(msg, false, true);
           this._call(this.opts.onFail);
         });
     }
@@ -330,6 +347,8 @@
       this.originY = e.clientY;
       this.moveX = -1;
       this.trail = [];
+      this.trailX = [];
+      this._setText(this.opts.barText, false);
       this.sliderBox.classList.add("sliderContainer_active");
       this.sliderBox.classList.remove("sliderContainer_success", "sliderContainer_fail");
       try {
@@ -349,6 +368,7 @@
       this.blockCanvas.style.left = `${blockLeft}px`;
       this.mask.style.width = `${dx + 4}px`;
       this.trail.push(Math.round((e.clientY - this.originY) / this.scale));
+      this.trailX.push(Math.round(blockLeft));
     }
 
     _onUp() {
@@ -357,12 +377,12 @@
       this.sliderBox.classList.remove("sliderContainer_active");
       if (this.moveX < 0 || this.checking) return;
       const left = parseFloat(this.blockCanvas.style.left) || 0;
-      this._submit(left, this.trail.slice());
+      this._submit(left, this.trail.slice(), this.trailX.slice());
     }
 
     /* ---------------- 校验 ---------------- */
 
-    _submit(offset, trail) {
+    _submit(offset, trail, trailX) {
       if (this.checking || !this.challenge) return;
       this.checking = true;
       const stamp = this.stamp;
@@ -375,11 +395,19 @@
         } catch (_) {}
       }, 12000);
 
-      const fail = () => {
+      const fail = (err) => {
         clearTimeout(timer);
         if (stamp !== this.stamp) return;
         this.checking = false;
         this.pass = null;
+        if (err && err.status === 429) {
+          // 触发限流时保留当前题目、复位滑块，不自动换题，避免连续发题继续加剧限流
+          this.sliderBox.classList.remove("sliderContainer_success", "sliderContainer_active", "sliderContainer_fail");
+          this._resetHandle();
+          this._setText(err.detail || this.opts.rateLimitText, false, true);
+          this._call(this.opts.onFail);
+          return;
+        }
         this.sliderBox.classList.remove("sliderContainer_success", "sliderContainer_active");
         this.sliderBox.classList.add("sliderContainer_fail");
         this._setText(this.opts.failedText, false);
@@ -399,12 +427,11 @@
           challenge: this.challenge,
           offset: Math.round(offset),
           trail,
+          trailX: trailX || [],
+          scope: this.opts.scope || "",
         }),
       })
-        .then((res) => {
-          if (!res.ok) throw new Error(`HTTP ${res.status}`);
-          return res.json();
-        })
+        .then(readJson)
         .then((data) => {
           clearTimeout(timer);
           if (stamp !== this.stamp) return;
@@ -427,7 +454,7 @@
             this._setText(this.opts.barText, false);
           }, this.opts.resetDelay);
         })
-        .catch(() => fail());
+        .catch((err) => fail(err));
     }
 
     _call(fn, arg) {
@@ -554,6 +581,7 @@
       if (activeFinish) settleDialog(null);
       activeFinish = resolve;
       dialogPrevFocus = document.activeElement;
+      ui.captcha.opts.scope = opts.scope || "";
       ui.title.textContent = opts.title || "安全验证";
       ui.sub.textContent = opts.subtitle || "请拖动滑块完成拼图";
       ui.modal.classList.add("open");

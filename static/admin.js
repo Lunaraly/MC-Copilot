@@ -675,6 +675,7 @@
       pass = await SliderCaptcha.verify({
         title: "封禁 IP 前验证",
         subtitle: "拖动滑块完成拼图，验证通过后提交封禁",
+        scope: "ban",
       });
     } finally {
       banBusy = false;

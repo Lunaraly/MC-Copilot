@@ -266,10 +266,17 @@ async function installSolver(page) {
       // 服务端有最短答题耗时 0.4s，脚本答题同样要等过这段时间
       await new Promise((r) => setTimeout(r, 550));
       const x = await window.__e2eSolve(issue);
+      const trailX = [0, Math.round(x * 0.3), Math.round(x * 0.6), Math.round(x * 0.85), x];
       const res = await fetch("/api/captcha/check", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ challenge: issue.challenge, offset: x, trail: [0, 1, 2, 1, 0, 1, 2, 3] }),
+        body: JSON.stringify({
+          challenge: issue.challenge,
+          offset: x,
+          trail: [0, 1, 2, 1, 0],
+          trailX,
+          scope: "login",
+        }),
       });
       if (!res.ok) return { error: res.status };
       return res.json();
@@ -384,19 +391,32 @@ async function suiteCaptcha(browser) {
   const badOffset = await postJson("/api/captcha/check", {
     challenge: d.challenge,
     offset: 0,
-    trail: [0, 0, 0, 0, 0, 0],
+    trail: [0, 0, 0, 0, 0],
+    trailX: [0, 0, 0, 0, 0],
+    scope: "feedback",
   });
   assertEqual(badOffset.status, 400, "明显错误的偏移应 400");
   const shortTrail = await postJson("/api/captcha/check", {
     challenge: d.challenge,
     offset: 100,
     trail: [1, 2],
+    trailX: [1, 2],
+    scope: "feedback",
   });
   assertEqual(shortTrail.status, 400, "轨迹点不足应 400");
+  const noTrailX = await postJson("/api/captcha/check", {
+    challenge: d.challenge,
+    offset: 100,
+    trail: [0, 0, 0, 0, 0],
+    scope: "feedback",
+  });
+  assertEqual(noTrailX.status, 400, "缺少横向轨迹应 400");
   const badId = await postJson("/api/captcha/check", {
     challenge: "not-a-valid-challenge",
     offset: 100,
-    trail: [0, 0, 0, 0, 0, 0],
+    trail: [0, 0, 0, 0, 0],
+    trailX: [0, 25, 50, 75, 100],
+    scope: "feedback",
   });
   assertEqual(badId.status, 400, "非法 challenge 应 400");
 
@@ -437,7 +457,26 @@ async function suiteCaptcha(browser) {
     const first = await login(pass);
     const firstBody = await first.json().catch(() => ({}));
     const reuse = await login(pass);
-    return { firstStatus: first.status, firstDetail: firstBody.detail || "", reuseStatus: reuse.status };
+    // 登录用途的通行证不能拿去提交反馈（通行证按 scope 隔离）
+    const other = await window.__e2ePass();
+    if (!other || !other.ticket) return { error: other };
+    const cross = await fetch("/api/feedback", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        type: "bug",
+        content: "e2e 跨用途通行证不应被接受",
+        ticket: other.ticket,
+        randstr: other.randstr,
+        check: other.check,
+      }),
+    });
+    return {
+      firstStatus: first.status,
+      firstDetail: firstBody.detail || "",
+      reuseStatus: reuse.status,
+      crossStatus: cross.status,
+    };
   }, PASSWORD || "e2e-definitely-wrong");
   assert(!flow.error, `页面内验证码流程失败：${JSON.stringify(flow.error)}`);
   if (PASSWORD) {
@@ -447,6 +486,7 @@ async function suiteCaptcha(browser) {
     assert(/密码/.test(flow.firstDetail), `密码错误提示异常：${flow.firstDetail}`);
   }
   assertEqual(flow.reuseStatus, 403, "同一通行证复用应被拒 403");
+  assertEqual(flow.crossStatus, 403, "登录用途通行证用于反馈应被拒 403");
   assertClean("验证码页面");
   await page.evaluate(() => fetch("/api/logout", { method: "POST" })).catch(() => {});
   await page.close();

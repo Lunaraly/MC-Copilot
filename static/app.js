@@ -1,4 +1,4 @@
-/* MC Copilot 前端 v1.9.2 · 此版本号与 main.py 的 app.version 同步，发版时一起改 */
+/* MC Copilot 前端 v1.9.3 · 此版本号与 main.py 的 app.version 同步，发版时一起改 */
 (() => {
   const $ = (sel, root = document) => root.querySelector(sel);
   const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
@@ -2197,6 +2197,7 @@ max-players=100
         pass = await SliderCaptcha.verify({
           title: "提交反馈前验证",
           subtitle: "拖动滑块完成拼图，验证通过后将提交反馈",
+          scope: "feedback",
         });
       } else {
         out.className = "test-result err";
