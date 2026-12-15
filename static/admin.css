@@ -601,6 +601,133 @@
 .st-empty { font-size:var(--fs-xs); color:var(--dim); padding:8px 0 2px; line-height:1.6; }
 .st-empty.err { color:var(--danger); }
 
+/* ============ 会话管理 ============ */
+.acc-item[data-key="sessions"] { --ic:196,72,132; }
+
+.btn.danger {
+  background:var(--danger); border-color:transparent; color:#fff;
+  box-shadow:0 6px 18px rgba(var(--danger-rgb), .22);
+}
+.btn.danger:hover { background:var(--danger); filter:brightness(.95); border-color:transparent; }
+.btn.danger:disabled { background:var(--surface-3); color:var(--dim); box-shadow:none; filter:none; }
+
+.sess-ban-box {
+  padding:12px 14px; margin-bottom:12px;
+  background:rgba(var(--danger-rgb), .055);
+  border:1px solid rgba(var(--danger-rgb), .18);
+  border-radius:var(--r-md);
+}
+.sess-ban-box[hidden] { display:none; }
+.sess-sec-head {
+  display:flex; align-items:baseline; justify-content:space-between;
+  gap:8px; margin-bottom:9px;
+}
+.sess-sec-head b { font-size:var(--fs-xs); font-weight:620; }
+.sess-sec-head span { font-size:var(--fs-2xs); color:var(--dim); }
+.sess-bans { display:flex; flex-direction:column; gap:8px; }
+.sess-ban-item {
+  display:grid; grid-template-columns:minmax(0, 1fr) auto;
+  gap:5px 10px; align-items:center;
+  padding:10px 12px; background:var(--surface-2); border-radius:var(--r-sm);
+}
+.sess-ban-main { display:flex; align-items:center; gap:8px; flex-wrap:wrap; min-width:0; }
+.sess-ban-reason {
+  margin:0; grid-column:1 / 2; font-size:var(--fs-xs); line-height:1.6;
+  color:var(--text); overflow-wrap:anywhere;
+}
+.sess-ban-meta { grid-column:1 / 2; font-size:var(--fs-2xs); color:var(--dim); }
+.sess-ban-item .sess-unban { grid-column:2 / 3; grid-row:1 / 4; }
+
+.sess-list { display:flex; flex-direction:column; gap:10px; }
+.sess-item {
+  padding:14px 15px; border:0; background:var(--surface-2); border-radius:var(--r-md);
+}
+.sess-item.is-banned {
+  background:rgba(var(--danger-rgb), .045);
+  box-shadow:inset 0 0 0 1px rgba(var(--danger-rgb), .22);
+}
+.sess-item-top { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+.sess-ip {
+  font-family:var(--mono); font-size:var(--fs-sm); font-weight:620;
+  color:var(--text); overflow-wrap:anywhere;
+}
+.sess-ua { font-size:var(--fs-2xs); color:var(--dim); }
+.sess-tag {
+  font-size:var(--fs-2xs); padding:2px 8px; border-radius:var(--r-pill);
+  color:var(--muted); background:var(--surface); white-space:nowrap;
+}
+.sess-tag.hot { color:var(--danger); background:rgba(var(--danger-rgb), .10); }
+.sess-tag.warn { color:var(--warn); background:rgba(var(--warn-rgb), .11); }
+.sess-tag.ok { color:var(--ok); background:rgba(var(--ok-rgb), .11); }
+.sess-item-top .sess-ban-btn { margin-left:auto; flex:0 0 auto; }
+.sess-meta {
+  display:flex; gap:4px 12px; flex-wrap:wrap;
+  margin:7px 0 0; font-size:var(--fs-2xs); color:var(--dim);
+}
+.sess-chips { display:flex; gap:6px; flex-wrap:wrap; margin-top:8px; }
+.sess-chip {
+  font-size:var(--fs-2xs); padding:2px 8px; border-radius:var(--r-pill);
+  background:var(--surface); color:var(--muted); white-space:nowrap;
+}
+.sess-chip b { margin-left:3px; font-weight:600; color:var(--text); font-variant-numeric:tabular-nums; }
+.sess-events {
+  margin-top:9px; padding-top:7px; border-top:1px dashed var(--line);
+  display:flex; flex-direction:column; gap:4px;
+}
+.sess-ev {
+  display:grid; grid-template-columns:58px 78px minmax(0, 1fr) auto;
+  gap:6px; align-items:baseline; font-size:var(--fs-2xs); line-height:1.55;
+}
+.sess-ev-time { color:var(--dim); font-variant-numeric:tabular-nums; white-space:nowrap; }
+.sess-ev-act { color:var(--muted); font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.sess-ev-detail { color:var(--text); overflow-wrap:anywhere; min-width:0; }
+.sess-ev.bad .sess-ev-detail { color:var(--danger); }
+.sess-ev-code {
+  font-family:var(--mono); font-size:var(--fs-2xs); color:var(--danger);
+  padding:0 5px; border-radius:4px; background:rgba(var(--danger-rgb), .10);
+}
+
+/* ============ 封禁理由弹窗 ============ */
+.ban-modal {
+  position:fixed; inset:0; z-index:250;
+  display:none; align-items:center; justify-content:center; padding:18px;
+  background:rgba(12, 14, 20, .46);
+  -webkit-backdrop-filter:blur(3px); backdrop-filter:blur(3px);
+}
+.ban-modal.open { display:flex; }
+.ban-dialog {
+  width:min(460px, 100%); max-height:calc(100vh - 36px); overflow-y:auto;
+  padding:20px 20px 18px; background:var(--surface);
+  border:1px solid var(--line); border-radius:var(--r-lg);
+  box-shadow:0 24px 70px rgba(12, 14, 20, .28);
+  animation:captcha-dialog-in .2s cubic-bezier(.32, .72, 0, 1);
+}
+.ban-dialog:focus { outline:none; }
+.ban-head { display:flex; align-items:flex-start; justify-content:space-between; gap:12px; margin-bottom:14px; }
+.ban-head h3 { margin:0 0 4px; font-size:var(--fs-md); font-weight:620; }
+.ban-head p { margin:0; font-size:var(--fs-2xs); line-height:1.55; color:var(--dim); }
+.ban-close {
+  width:32px; height:32px; flex:0 0 32px; border:0; border-radius:50%;
+  background:transparent; color:var(--muted); font-size:20px; line-height:1;
+  cursor:pointer; display:grid; place-items:center;
+}
+.ban-close:hover { background:var(--surface-2); color:var(--text); }
+.ban-target {
+  display:flex; align-items:center; gap:10px; flex-wrap:wrap;
+  padding:10px 12px; margin-bottom:14px;
+  background:var(--surface-2); border-radius:var(--r-sm);
+}
+.ban-target span { font-size:var(--fs-2xs); color:var(--dim); }
+.ban-target b { font-family:var(--mono); font-size:var(--fs-sm); overflow-wrap:anywhere; }
+.ban-reason {
+  min-height:92px; height:auto; padding:10px 12px;
+  font-family:inherit; font-size:var(--fs-sm); line-height:1.6; resize:vertical;
+}
+.ban-select { height:42px; appearance:none; cursor:pointer; }
+.ban-err { min-height:18px; margin:0 0 8px; font-size:var(--fs-2xs); color:var(--danger); line-height:1.5; }
+.ban-foot { display:flex; justify-content:flex-end; gap:8px; }
+body.ban-open { overflow:hidden; }
+
 /* ============ 平板 ============ */
 @media (max-width: 760px) {
   .au-kpis { grid-template-columns:repeat(2, minmax(0, 1fr)); }
@@ -690,6 +817,18 @@
 
   .quiet-list { line-height:1.8; }
   .admin-foot { flex-direction:column; gap:6px; align-items:flex-start; margin-top:22px; }
+}
+
+@media (max-width: 640px) {
+  .sess-item { padding:12px 13px; }
+  .sess-ev { grid-template-columns:52px 70px minmax(0, 1fr); }
+  .sess-ev-code { display:none; }
+  .sess-ban-item { grid-template-columns:minmax(0, 1fr); }
+  .sess-ban-item .sess-unban { grid-column:1 / 2; grid-row:auto; justify-self:start; min-height:40px; }
+  .sess-item-top .sess-ban-btn { min-height:40px; padding:0 12px; }
+  .ban-modal { padding:12px; align-items:flex-end; }
+  .ban-dialog { width:100%; max-height:calc(100vh - 24px); padding:17px 15px 15px; border-radius:var(--r-lg); }
+  .ban-foot .btn { flex:1 1 0; min-height:46px; }
 }
 
 /* ============ 超窄屏 ============ */

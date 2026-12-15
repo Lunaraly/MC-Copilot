@@ -485,6 +485,275 @@
     });
   }
 
+  /* ---------------- 会话管理 / 封禁 IP ---------------- */
+  const SESS_ACTION = {
+    page: "访问首页", chat: "AI 对话", diag: "日志诊断", feedback: "提交反馈",
+    ping: "服务器探测", cfg: "配置体检", spark: "Spark 分析", share: "生成分享",
+    kb: "知识库查询", cap_issue: "获取验证码", cap_check: "验证码校验",
+  };
+  const SESS_GUARD = {
+    danger: "危险内容", care: "自我伤害", inject: "提示注入",
+    scope: "超出范围", flag: "可疑内容",
+  };
+  let sessLoading = false;
+  let banTarget = "";
+  let banBusy = false;
+
+  function clockTime(ts) {
+    const sec = Number(ts || 0);
+    if (!sec) return "";
+    const d = new Date(sec * 1000);
+    const p = (n) => String(n).padStart(2, "0");
+    return `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+  }
+
+  async function loadSessions() {
+    if (sessLoading) return;
+    sessLoading = true;
+    try {
+      const r = await api("/api/admin/sessions?limit=80");
+      renderSessions(r);
+    } catch (e) {
+      $("#sessList").innerHTML = `<div class="fb-empty err">读取失败：${esc(e.message)}</div>`;
+      const meta = $("#metaSess");
+      if (meta) meta.textContent = "读取失败";
+    } finally {
+      sessLoading = false;
+    }
+  }
+
+  function renderSessions(data) {
+    const st = data.stats || {};
+    const items = data.items || [];
+    const bans = data.bans || [];
+    $("#sessTotal").textContent = st.total || 0;
+    $("#sessActive").textContent = st.active || 0;
+    const elWatch = $("#sessWatch");
+    elWatch.textContent = st.watch || 0;
+    elWatch.classList.toggle("hot", (st.high || 0) > 0);
+    const elBanned = $("#sessBanned");
+    elBanned.textContent = bans.length;
+    elBanned.classList.toggle("hot", bans.length > 0);
+
+    const meta = $("#metaSess");
+    if (meta) {
+      meta.textContent = st.active ? `${st.active} 个活跃` : `${st.total || 0} 个会话`;
+      meta.classList.toggle("hot", (st.high || 0) > 0);
+      meta.classList.toggle("on", !st.watch);
+    }
+
+    const banBox = $("#sessBanBox");
+    if (bans.length) {
+      banBox.hidden = false;
+      $("#sessBans").innerHTML = bans.map((b) => {
+        const until = b.permanent ? "永久封禁" : `到 ${absTime(b.expires)}`;
+        return `<div class="sess-ban-item" data-ip="${esc(b.ip)}">
+          <div class="sess-ban-main">
+            <b class="sess-ip">${esc(b.ip)}</b>
+            <span class="sess-tag hot">${esc(until)}</span>
+          </div>
+          <p class="sess-ban-reason">理由：${esc(b.reason || "未填写")}</p>
+          <div class="sess-ban-meta">封禁于 ${esc(absTime(b.created))}</div>
+          <button class="btn ghost sm sess-unban" type="button" data-ip="${esc(b.ip)}">解封</button>
+        </div>`;
+      }).join("");
+    } else {
+      banBox.hidden = true;
+      $("#sessBans").innerHTML = "";
+    }
+
+    if (!items.length) {
+      $("#sessList").innerHTML = `<div class="fb-empty">近 24 小时还没有访客会话</div>`;
+      return;
+    }
+
+    const now = Number(data.now || Date.now() / 1000);
+    $("#sessList").innerHTML = items.map((s) => {
+      const counts = s.counts || {};
+      const guardTotal = Object.values(s.guards || {}).reduce((a, b) => a + (Number(b) || 0), 0);
+      const tags = [];
+      if (s.banned) tags.push('<span class="sess-tag hot">已封禁</span>');
+      if (s.risk >= 2) tags.push('<span class="sess-tag hot">高风险</span>');
+      else if (s.risk === 1) tags.push('<span class="sess-tag warn">需关注</span>');
+      if (now - Number(s.last || 0) <= 600) tags.push('<span class="sess-tag ok">活跃</span>');
+
+      const chips = Object.keys(SESS_ACTION)
+        .filter((k) => Number(counts[k] || 0) > 0)
+        .map((k) => `<span class="sess-chip">${esc(SESS_ACTION[k])}<b>${Number(counts[k])}</b></span>`)
+        .join("");
+
+      const metaParts = [
+        `<span title="${esc(absTime(s.last))}">最近 ${esc(relTime(s.last))}</span>`,
+        `<span>首次 ${esc(relTime(s.first))}</span>`,
+        `<span>请求 ${Number(s.hits || 0)} 次</span>`,
+        `<span>访客标识 ${s.cid ? "#" + esc(s.cid) : "未标识"}</span>`,
+      ];
+      if (s.denied) metaParts.push(`<span>被拒 ${Number(s.denied)} 次</span>`);
+      if (guardTotal) metaParts.push(`<span>安全策略 ${guardTotal} 次</span>`);
+      if (s.errors > s.denied) metaParts.push(`<span>其他错误 ${Number(s.errors - s.denied)} 次</span>`);
+
+      const events = (s.events || []).slice().reverse().slice(0, 6).map((ev) => {
+        const bad = Number(ev.s || 0) >= 400 || !!ev.f;
+        const fallback = ev.f ? `命中安全策略：${SESS_GUARD[ev.f] || ev.f}` : "";
+        const code = Number(ev.s || 0) >= 400 ? `<span class="sess-ev-code">${Number(ev.s)}</span>` : "";
+        return `<div class="sess-ev${bad ? " bad" : ""}">
+          <span class="sess-ev-time" title="${esc(absTime(ev.t))}">${esc(clockTime(ev.t))}</span>
+          <span class="sess-ev-act">${esc(ev.a || "")}</span>
+          <span class="sess-ev-detail">${esc(ev.d || fallback || "—")}</span>
+          ${code}
+        </div>`;
+      }).join("");
+
+      return `<article class="sess-item${s.banned ? " is-banned" : ""}" data-ip="${esc(s.ip)}" data-cid="${esc(s.cid || "")}">
+        <div class="sess-item-top">
+          <b class="sess-ip">${esc(s.ip)}</b>
+          ${tags.join("")}
+          <span class="sess-ua">${esc(s.ua || "未知终端")}</span>
+          ${s.banned
+            ? '<button class="btn ghost sm sess-ban-btn" type="button" disabled>已封禁</button>'
+            : '<button class="btn ghost sm sess-ban-btn" type="button">封禁 IP</button>'}
+        </div>
+        <div class="sess-meta">${metaParts.join("")}</div>
+        ${chips ? `<div class="sess-chips">${chips}</div>` : ""}
+        ${events ? `<div class="sess-events">${events}</div>` : ""}
+      </article>`;
+    }).join("");
+  }
+
+  function findSessionIp(btn) {
+    const item = btn.closest(".sess-item");
+    return item ? item.dataset.ip || "" : "";
+  }
+
+  function openBan(ip) {
+    banTarget = ip || "";
+    if (!banTarget) return;
+    $("#banIp").textContent = banTarget;
+    $("#banReason").value = "";
+    $("#banErr").textContent = "";
+    $("#banSubmit").disabled = false;
+    $("#banSubmit").textContent = "提交并验证";
+    $("#banModal").classList.add("open");
+    $("#banModal").setAttribute("aria-hidden", "false");
+    document.body.classList.add("ban-open");
+    setTimeout(() => {
+      try { $("#banReason").focus(); } catch (_) { /* ignore */ }
+    }, 30);
+  }
+
+  function closeBan(force) {
+    if (banBusy && !force) return;
+    $("#banModal").classList.remove("open");
+    $("#banModal").setAttribute("aria-hidden", "true");
+    document.body.classList.remove("ban-open");
+    banTarget = "";
+  }
+
+  async function submitBan() {
+    if (banBusy || !banTarget) return;
+    const err = $("#banErr");
+    const btn = $("#banSubmit");
+    const reason = $("#banReason").value.trim();
+    const days = parseInt($("#banDays").value, 10) || 0;
+    err.textContent = "";
+
+    if (reason.length < 2) {
+      err.textContent = "请填写封禁理由（至少 2 个字）";
+      $("#banReason").focus();
+      return;
+    }
+    if (!window.SliderCaptcha || typeof SliderCaptcha.verify !== "function") {
+      err.textContent = "验证组件加载失败，请刷新页面后重试";
+      return;
+    }
+
+    banBusy = true;
+    btn.disabled = true;
+    btn.textContent = "等待验证…";
+    let pass = null;
+    try {
+      pass = await SliderCaptcha.verify({
+        title: "封禁 IP 前验证",
+        subtitle: "拖动滑块完成拼图，验证通过后提交封禁",
+      });
+    } finally {
+      banBusy = false;
+      btn.disabled = false;
+      btn.textContent = "提交并验证";
+    }
+    if (!pass || !banTarget) return;
+
+    const ip = banTarget;
+    banBusy = true;
+    btn.disabled = true;
+    btn.textContent = "提交中…";
+    try {
+      const r = await api("/api/admin/bans", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          ip,
+          reason,
+          days,
+          ticket: pass.ticket,
+          randstr: pass.randstr,
+          check: pass.check,
+        }),
+      });
+      toast(`已封禁 ${ip}`);
+      closeBan(true);
+      loadSessions();
+    } catch (e) {
+      err.textContent = e.message || "封禁失败，请稍后重试";
+      btn.disabled = false;
+      btn.textContent = "提交并验证";
+    } finally {
+      banBusy = false;
+      if (!btn.disabled) btn.textContent = "提交并验证";
+    }
+  }
+
+  async function unbanIp(ip) {
+    if (!ip) return;
+    if (!window.confirm(`解封 IP ${ip}？解封后该地址可立即恢复访问。`)) return;
+    try {
+      await api(`/api/admin/bans?ip=${encodeURIComponent(ip)}`, { method: "DELETE" });
+      toast(`已解封 ${ip}`);
+      loadSessions();
+    } catch (e) {
+      toast(e.message, true);
+    }
+  }
+
+  function bindSessions() {
+    $("#sessRefresh").addEventListener("click", loadSessions);
+    $("#sessList").addEventListener("click", (e) => {
+      const btn = e.target.closest(".sess-ban-btn");
+      if (btn && !btn.disabled) openBan(findSessionIp(btn));
+    });
+    $("#sessBans").addEventListener("click", (e) => {
+      const btn = e.target.closest(".sess-unban");
+      if (btn) unbanIp(btn.dataset.ip || "");
+    });
+
+    const modal = $("#banModal");
+    $("#banClose").addEventListener("click", () => closeBan());
+    $("#banCancel").addEventListener("click", () => closeBan());
+    $("#banSubmit").addEventListener("click", submitBan);
+    modal.addEventListener("click", (e) => {
+      if (e.target === modal) closeBan();
+    });
+    modal.addEventListener("keydown", (e) => {
+      if (e.key !== "Escape" || !modal.classList.contains("open")) return;
+      e.preventDefault();
+      e.stopPropagation();
+      closeBan();
+    }, true);
+    $("#banReason").addEventListener("keydown", (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key === "Enter") submitBan();
+    });
+  }
+
   /* ---------------- 数据统计 ---------------- */
   const ST_FEATURE = [
     ["chat", "AI 对话"], ["diag", "日志诊断"], ["spark", "Spark"],
@@ -728,6 +997,7 @@
     }
     await loadSite();
     loadStats();
+    loadSessions();
     loadFeedback();
     loadAudit();
     markAllClean();
@@ -849,7 +1119,7 @@
   function markAllClean() { Object.keys(dirty).forEach(markClean); }
 
   /* ---------------- 折叠菜单 ---------------- */
-  const ACC_KEYS = ["stats", "ai", "audit", "brand", "footer", "feedback", "account"];
+  const ACC_KEYS = ["stats", "sessions", "ai", "audit", "brand", "footer", "feedback", "account"];
 
   // 同一时间只展开一项；key 传空字符串表示全部收起
   function accOpen(key, opts) {
@@ -902,6 +1172,7 @@
     if (key === "stats") loadStats();
     if (key === "audit") loadAudit();
     if (key === "feedback") loadFeedback();
+    if (key === "sessions") loadSessions();
   }
 
   function initAcc() {
@@ -935,6 +1206,7 @@
     bindFeedback();
     bindAudit();
     bindStats();
+    bindSessions();
     makeDirty("ai", "#btnSave", ["setBaseUrl", "setApiKey", "setModel"]);
     makeDirty("brand", "#btnSaveBrand", ["setSiteName", "setSiteSub", "setSeoTitle"]);
     makeDirty("site", "#btnSaveSite", ["setCopyright", "setIcp", "setPolice"]);

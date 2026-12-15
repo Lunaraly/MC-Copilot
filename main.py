@@ -13,7 +13,7 @@ import socket
 import time
 from contextlib import asynccontextmanager
 from typing import Any
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 from fastapi import FastAPI, File, Form, Header, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
@@ -25,6 +25,7 @@ from starlette.datastructures import UploadFile as FormUploadFile
 import ai
 import analysis_store
 import audit
+import bans
 import captcha
 import configcheck
 import crash as crash_report
@@ -34,6 +35,7 @@ import feedback
 import guard as content_guard
 import knowledge
 import mcping
+import sessions
 import share
 import siteinfo
 import spark as spark_report
@@ -65,7 +67,7 @@ async def _lifespan(_app: FastAPI):
 
 app = FastAPI(
     title="MC Copilot",
-    version="1.8.9",
+    version="1.9.0",
     docs_url="/api/docs",
     redoc_url=None,
     lifespan=_lifespan,
@@ -282,9 +284,51 @@ def _admin_enabled() -> bool:
     return ADMIN_ENABLED and bool(_admin_credentials() or APP_PASSWORD)
 
 
+# 这些路径不套用 IP 封禁：后台与登录必须始终可进，方便管理员解封误封地址
+_BAN_EXEMPT_EXACT = {
+    "/admin", "/login", "/api/login", "/api/logout",
+    "/api/health", "/healthz", "/favicon.ico",
+}
+
+
+def _ban_exempt(path: str) -> bool:
+    if path in _BAN_EXEMPT_EXACT:
+        return True
+    return path.startswith(("/api/admin", "/admin/", "/static/", "/site-assets/"))
+
+
+def _banned_response(request: Request) -> Response:
+    """被封禁 IP 访问公开页面或接口时的统一拒绝响应。"""
+    if request.url.path.startswith("/api/"):
+        return JSONResponse(
+            {"detail": "当前网络地址已被限制访问"},
+            status_code=403,
+            headers={"Cache-Control": "no-store"},
+        )
+    html = (
+        "<!doctype html><html lang=\"zh-CN\"><head><meta charset=\"utf-8\">"
+        "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
+        "<meta name=\"robots\" content=\"noindex\">"
+        "<title>访问受限 · MC Copilot</title>"
+        "<style>body{margin:0;min-height:100vh;display:grid;place-items:center;"
+        "font-family:system-ui,-apple-system,'Segoe UI',sans-serif;background:#f2f3f7;color:#1c1e26}"
+        "main{max-width:420px;padding:28px;text-align:center}h1{font-size:20px;margin:0 0 10px}"
+        "p{margin:0;color:#666;font-size:14px;line-height:1.7}</style></head>"
+        "<body><main><h1>访问受限</h1>"
+        "<p>当前网络地址已被限制访问。如认为有误，请联系站长处理。</p>"
+        "</main></body></html>"
+    )
+    return HTMLResponse(html, status_code=403, headers={"Cache-Control": "no-store"})
+
+
+def _sess_note(request: Request, detail: Any = "", flag: Any = "", risk: int = 0) -> None:
+    """给当前会话事件补充明细或风险标记（没有跟踪该路径时为空操作）。"""
+    sessions.annotate(getattr(request.state, "mc_sess_event", None), detail=detail, flag=flag, risk=risk)
+
+
 @app.middleware("http")
 async def guard(request: Request, call_next):
-    """后台关闭 + 登录校验 + POST 接口限流 + 安全响应头。
+    """后台关闭 + 登录校验 + IP 封禁 + 限流 + 会话追踪 + 安全响应头。
 
     前台（诊断 / 聊天 / ping / spark / 知识库 / 命令速查）对所有人开放。
     后台默认关闭：/admin、/login、/api/settings、/api/admin 等一律 404，
@@ -302,8 +346,33 @@ async def guard(request: Request, call_next):
             return RedirectResponse(f"/login?next={quote(target)}", status_code=303)
         return JSONResponse({"detail": "需要管理员登录"}, status_code=401)
 
-    if request.method == "POST" and path.startswith("/api/"):
+    ip = ""
+    if not _ban_exempt(path):
         ip = _client_ip(request)
+        if bans.is_banned(ip):
+            return _banned_response(request)
+
+    evt = None
+    track = sessions.is_tracked(request.method, path)
+    # 后台登录页 / 后台里的滑块验证属于管理操作，不计入访客会话
+    if track and path.startswith("/api/captcha/"):
+        ref = urlsplit(request.headers.get("referer", "")).path
+        if ref == "/login" or ref.startswith("/admin"):
+            track = False
+    if track:
+        if not ip:
+            ip = _client_ip(request)
+        evt = sessions.begin(
+            ip,
+            path,
+            request.headers.get("x-client-id", ""),
+            request.headers.get("user-agent", ""),
+        )
+        request.state.mc_sess_event = evt
+
+    if request.method == "POST" and path.startswith("/api/"):
+        if not ip:
+            ip = _client_ip(request)
         # 每个接口单独计数。之前共用同一个桶，聊天、诊断这些 POST 会挤占
         # 反馈的 5 次/分钟配额，反馈就容易被误伤成 429。
         if path == "/api/chat":
@@ -325,13 +394,21 @@ async def guard(request: Request, call_next):
         bucket = _rate_buckets.setdefault(bucket_key, [])
         bucket[:] = [t for t in bucket if now - t < 60]
         if len(bucket) >= limit:
+            if evt is not None:
+                _sess_note(request, detail="触发接口频率限制", risk=1)
+                sessions.finish(evt, 429)
             return JSONResponse({"detail": "请求过于频繁，请稍后再试"}, status_code=429)
         bucket.append(now)
         if len(_rate_buckets) > 2000:
             for key in [k for k, v in _rate_buckets.items() if not v][:500]:
                 _rate_buckets.pop(key, None)
 
-    resp = await call_next(request)
+    try:
+        resp = await call_next(request)
+    except Exception:
+        sessions.finish(evt, 500)
+        raise
+    sessions.finish(evt, resp.status_code)
     resp.headers.setdefault("X-Content-Type-Options", "nosniff")
     resp.headers.setdefault("X-Frame-Options", "DENY")
     resp.headers.setdefault("Referrer-Policy", "same-origin")
@@ -740,6 +817,7 @@ def captcha_issue(request: Request) -> JSONResponse:
     try:
         data = captcha.issue(_client_ip(request))
     except captcha.CaptchaRateError as exc:
+        _sess_note(request, detail="获取验证码触发限流", risk=1)
         raise HTTPException(429, str(exc))
     except captcha.CaptchaError as exc:
         raise HTTPException(503, str(exc))
@@ -759,8 +837,10 @@ def captcha_check(request: Request, payload: dict[str, Any]) -> JSONResponse:
             payload.get("trail"),
         )
     except captcha.CaptchaRateError as exc:
+        _sess_note(request, detail="验证码校验触发限流", risk=1)
         raise HTTPException(429, str(exc))
     except captcha.CaptchaError as exc:
+        _sess_note(request, detail="验证码校验未通过", risk=1)
         raise HTTPException(400, str(exc))
     resp = JSONResponse(data)
     resp.headers["Cache-Control"] = "no-store"
@@ -786,12 +866,14 @@ async def submit_feedback(request: Request) -> JSONResponse:
 
     # 隐藏字段被填说明是脚本，直接当成功丢给客户端，不写入也不提示
     if str(payload.get("website") or "").strip():
+        _sess_note(request, detail="隐藏字段被填写，疑似脚本提交", risk=2)
         return JSONResponse({"ok": True, "id": "ok"})
 
     # 反馈面向所有人开放，靠滑块挡住机器提交；通行证一次有效，失败也要重新验证
     if not captcha.verify_pass(
         _client_ip(request), payload.get("ticket"), payload.get("randstr"), payload.get("check")
     ):
+        _sess_note(request, detail="提交反馈未通过滑块验证", risk=1)
         raise HTTPException(403, "请先完成滑块验证")
 
     try:
@@ -808,6 +890,8 @@ async def submit_feedback(request: Request) -> JSONResponse:
             request.headers.get("user-agent", ""),
             {"k": item.get("type")},
         )
+        label = feedback.TYPES.get(str(item.get("type") or ""), "反馈")
+        _sess_note(request, detail=f"{label}：{payload.get('content') or ''}")
 
     return JSONResponse(
         {
@@ -904,6 +988,61 @@ def admin_stats_clear() -> dict[str, Any]:
     return {"ok": True, "removed": stats.clear()}
 
 
+@app.get("/api/admin/sessions")
+def admin_sessions(limit: int = 60) -> dict[str, Any]:
+    """会话管理：近 24 小时访客会话、风险标记与已封禁 IP。"""
+    active_bans = bans.list_active()
+    ban_map = {b["ip"]: b for b in active_bans}
+    items = sessions.list_sessions(limit)
+    for it in items:
+        hit = ban_map.get(it["ip"])
+        it["banned"] = bool(hit)
+        it["ban"] = hit
+    return {
+        "items": items,
+        "stats": sessions.stats(),
+        "bans": active_bans,
+        "now": time.time(),
+        "max_days": bans.MAX_DAYS,
+        "reason_max": bans.REASON_MAX,
+    }
+
+
+@app.post("/api/admin/bans")
+async def admin_ban_create(request: Request, payload: dict[str, Any]) -> dict[str, Any]:
+    """封禁 IP：提交前必须完成滑块验证，通行证一次有效。"""
+    current = _client_ip(request)
+    if not captcha.verify_pass(current, payload.get("ticket"), payload.get("randstr"), payload.get("check")):
+        raise HTTPException(403, "请先完成滑块验证")
+
+    target = bans.normalize(payload.get("ip"))
+    if not target:
+        raise HTTPException(400, "IP 地址不合法")
+    if target == bans.normalize(current):
+        raise HTTPException(400, "不能封禁当前管理端所在的 IP")
+
+    try:
+        days = int(payload.get("days") or 0)
+    except (TypeError, ValueError):
+        raise HTTPException(400, "封禁时长不正确")
+    try:
+        item = bans.add(target, payload.get("reason"), days)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+    return {"ok": True, "item": item, "bans": bans.list_active()}
+
+
+@app.delete("/api/admin/bans")
+def admin_ban_delete(ip: str = "") -> dict[str, Any]:
+    """解封指定 IP。"""
+    target = bans.normalize(ip)
+    if not target:
+        raise HTTPException(400, "IP 地址不合法")
+    if not bans.remove(target):
+        raise HTTPException(404, "封禁记录不存在")
+    return {"ok": True, "bans": bans.list_active()}
+
+
 @app.post("/api/ping")
 async def server_ping(request: Request, host: str = Form(...), port: int = Form(25565)) -> JSONResponse:
     host = host.strip()
@@ -912,11 +1051,13 @@ async def server_ping(request: Request, host: str = Form(...), port: int = Form(
     if not (0 < port < 65536):
         raise HTTPException(400, "端口范围应为 1-65535")
     if not ALLOW_PRIVATE_PING and _blocked_ip(host):
+        _sess_note(request, detail=f"尝试探测内网地址：{host}:{port}", risk=1)
         raise HTTPException(
             400,
             "出于安全考虑，默认禁止探测内网/本机地址（防止被用作内网扫描）。"
             "如确需探测本机服务，请设置环境变量 ALLOW_PRIVATE_PING=1 后重启。",
         )
+    _sess_note(request, detail=f"{host}:{port}")
     # 同步 socket 握手最长 4 秒，放线程池，别堵事件循环
     try:
         res = await run_in_threadpool(
@@ -964,6 +1105,7 @@ async def chat(payload: dict[str, Any], request: Request) -> JSONResponse:
     else:
         _guard_strikes.pop(ip, None)
     if len(strikes) >= GUARD_STRIKE_MAX:
+        _sess_note(request, detail="多次触发安全策略，已被临时限制", risk=2)
         raise HTTPException(
             429,
             "多次提交被安全策略拦截的内容，暂时限制使用，请 10 分钟后再试。",
@@ -980,6 +1122,10 @@ async def chat(payload: dict[str, Any], request: Request) -> JSONResponse:
     )
 
     kind = (result.get("guard") or {}).get("kind")
+    if kind:
+        _sess_note(request, detail=f"触发安全策略：{audit.KINDS.get(kind, kind)}", flag=kind, risk=2)
+    else:
+        _sess_note(request, detail=f"提问：{message}")
     if kind in ("danger", "inject", "care"):
         strikes.append(now)
         _guard_strikes[ip] = strikes
@@ -1008,6 +1154,7 @@ async def chat(payload: dict[str, Any], request: Request) -> JSONResponse:
 def kb_search(request: Request, q: str = "", limit: int = 5) -> dict[str, Any]:
     if not q.strip():
         return {"articles": knowledge.all_articles(), "query": q}
+    _sess_note(request, detail=f"关键词：{q[:60]}")
     hits = knowledge.search(q, limit=max(1, min(limit, 20)))
     stats.log("kb", request.headers.get("x-client-id", ""), request.headers.get("user-agent", ""), {"n": len(hits)})
     return {

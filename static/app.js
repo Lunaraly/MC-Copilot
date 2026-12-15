@@ -1,4 +1,4 @@
-/* MC Copilot 前端 v1.8.9 · 此版本号与 main.py 的 app.version 同步，发版时一起改 */
+/* MC Copilot 前端 v1.9.0 · 此版本号与 main.py 的 app.version 同步，发版时一起改 */
 (() => {
   const $ = (sel, root = document) => root.querySelector(sel);
   const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));

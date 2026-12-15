@@ -4,13 +4,14 @@
 <meta charset="UTF-8" />
 <meta name="theme-color" content="#f2f3f7" />
 <meta name="color-scheme" content="light dark" />
-<script src="/static/theme.js?v=20261215c"></script>
+<script src="/static/theme.js?v=20261215d"></script>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content" />
 <meta name="robots" content="noindex, nofollow" />
 <link rel="icon" href="/favicon.ico" />
 <title>后台管理 · MC Copilot</title>
-<link rel="stylesheet" href="/static/styles.css?v=20261215c" />
-<link rel="stylesheet" href="/static/admin.css?v=20261215c" />
+<link rel="stylesheet" href="/static/styles.css?v=20261215d" />
+<link rel="stylesheet" href="/static/admin.css?v=20261215d" />
+<link rel="stylesheet" href="/static/captcha.css?v=20261215d" />
 </head>
 <body class="admin-body">
 
@@ -142,6 +143,45 @@
           <div class="row-actions" id="stFoot">
             <button class="btn ghost sm" type="button" id="stClear">清空统计数据</button>
             <span class="hint" id="stRetention"></span>
+          </div>
+        </div></div>
+      </div>
+    </section>
+    <section class="acc-item" data-key="sessions" id="g-sessions">
+      <button class="acc-head" type="button" id="h-sessions" aria-expanded="false" aria-controls="p-sessions">
+        <span class="acc-ico">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><circle cx="9" cy="8" r="3.2"/><path d="M3.4 19.2c.4-3 2.7-4.8 5.6-4.8s5.2 1.8 5.6 4.8"/><path d="M16.2 5.4a3 3 0 0 1 0 5.6"/><path d="M17.6 14.7c1.8.5 2.9 2.1 3.1 4.5"/></svg>
+        </span>
+        <span class="acc-txt">
+          <b>会话管理</b>
+          <em>巡查访客近期操作与违规行为，可封禁 IP</em>
+        </span>
+        <span class="acc-side">
+          <span class="acc-meta" id="metaSess">读取中…</span>
+          <svg class="acc-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+        </span>
+      </button>
+      <div class="acc-body" id="p-sessions" role="region" aria-labelledby="h-sessions">
+        <div class="acc-inner"><div class="acc-pad">
+          <div class="pane-lead">
+            <p class="pane-note">仅管理员可见：按 IP 汇总近 24 小时的访客操作与拦截情况，用于巡查刷量、批量反馈等违规使用。会话只保存在服务进程内存中，不写入磁盘，服务重启后清空。封禁提交前需完成滑块验证。</p>
+            <button class="btn ghost sm" type="button" id="sessRefresh">刷新</button>
+          </div>
+
+          <div class="au-kpis">
+            <div class="au-kpi"><span>近 24 小时会话</span><b id="sessTotal">0</b></div>
+            <div class="au-kpi"><span>近 10 分钟活跃</span><b id="sessActive">0</b></div>
+            <div class="au-kpi"><span>需关注</span><b id="sessWatch" class="warn">0</b></div>
+            <div class="au-kpi"><span>已封禁 IP</span><b id="sessBanned" class="hot">0</b></div>
+          </div>
+
+          <div class="sess-ban-box" id="sessBanBox" hidden>
+            <div class="sess-sec-head"><b>已封禁 IP</b><span>解封后该地址可立即恢复访问</span></div>
+            <div class="sess-bans" id="sessBans"></div>
+          </div>
+
+          <div class="sess-list" id="sessList">
+            <div class="fb-empty">正在读取…</div>
           </div>
         </div></div>
       </div>
@@ -493,7 +533,40 @@
   </footer>
 </div>
 
+<div class="ban-modal" id="banModal" aria-hidden="true">
+  <div class="ban-dialog" role="dialog" aria-modal="true" aria-labelledby="banTitle" tabindex="-1">
+    <div class="ban-head">
+      <div>
+        <h3 id="banTitle">封禁 IP</h3>
+        <p>封禁后该 IP 将无法访问前台页面与公开接口，后台与登录不受影响。</p>
+      </div>
+      <button class="ban-close" id="banClose" type="button" aria-label="关闭">×</button>
+    </div>
+    <div class="ban-target"><span>目标 IP</span><b id="banIp">—</b></div>
+    <div class="field">
+      <label class="label" for="banReason">封禁理由</label>
+      <textarea class="textarea ban-reason" id="banReason" rows="3" maxlength="200" placeholder="例如：批量提交垃圾反馈、持续刷接口、多次触发安全策略…"></textarea>
+      <div class="hint">2–200 字，仅保存在后台记录中，不会展示给访客</div>
+    </div>
+    <div class="field">
+      <label class="label" for="banDays">封禁时长</label>
+      <select class="select ban-select" id="banDays">
+        <option value="0">永久封禁</option>
+        <option value="1">1 天</option>
+        <option value="7">7 天</option>
+        <option value="30">30 天</option>
+      </select>
+    </div>
+    <p class="ban-err" id="banErr" role="alert"></p>
+    <div class="ban-foot">
+      <button class="btn ghost" id="banCancel" type="button">取消</button>
+      <button class="btn danger" id="banSubmit" type="button">提交并验证</button>
+    </div>
+  </div>
+</div>
+
 <div class="toast" id="toast" role="status" aria-live="polite" aria-atomic="true"></div>
-<script src="/static/admin.js?v=20261215c"></script>
+<script src="/static/captcha.js?v=20261215d"></script>
+<script src="/static/admin.js?v=20261215d"></script>
 </body>
 </html>

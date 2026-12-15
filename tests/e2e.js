@@ -23,13 +23,15 @@
  *   - 只依赖 puppeteer-core + Node 内置能力，不引入测试框架
  *   - 只读为主：诊断会写一条本机记忆、分享会生成一个快照（1 天后清理）；
  *     验证码用例会写一条反馈，提供 APP_PASSWORD 时自动删除
- *   - 后台套件只做登录、展开面板、退出，绝不做改密码、删除数据等破坏性操作
+ *   - 后台套件做登录、展开面板、会话巡查与封禁/解封验证；封禁测试只针对本地
+ *     模拟 IP，结束时无论成败都会清理封禁记录，不做改密码、删数据等破坏性操作
  */
 "use strict";
 
 const fs = require("fs");
 const path = require("path");
 const zlib = require("zlib");
+const crypto = require("crypto");
 const { execFileSync } = require("child_process");
 
 /* ------------------------------------------------------------------ 配置 */
@@ -1079,8 +1081,158 @@ async function suiteAdmin(browser) {
   assertClean("后台");
   await shot(page, "admin");
 
-  const stats = await http("/api/admin/stats", { headers: { Cookie: await getCookie(page) } });
+  const adminCookie = await getCookie(page);
+  const stats = await http("/api/admin/stats", { headers: { Cookie: adminCookie } });
   assertEqual(stats.status, 200, "登录后后台接口状态码");
+
+  // ---- 会话管理：巡查访客会话、封禁 IP（提交前必须过滑块） ----
+  const visitorCid = crypto.createHash("sha256").update("mc-sess:e2e-sessions").digest("hex").slice(0, 8);
+  const visitorHeaders = {
+    "X-Client-Id": "e2e-sessions",
+    "X-Forwarded-For": "1.2.3.4",
+    "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) E2E-Patrol/1.0",
+  };
+  await http("/", { headers: visitorHeaders });
+  await http("/api/captcha/issue", { headers: visitorHeaders });
+  await http("/api/captcha/issue", { headers: visitorHeaders });
+
+  const noTicketBan = await http("/api/admin/bans", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Cookie: adminCookie },
+    body: JSON.stringify({ ip: "1.2.3.4", reason: "e2e 无通行证", days: 0 }),
+  });
+  assertEqual(noTicketBan.status, 403, "封禁接口无通行证应 403");
+
+  await page.evaluate(() => {
+    const h = document.querySelector("#h-sessions");
+    if (h) h.click();
+  });
+  await page.waitForSelector("#sessList .sess-item", { timeout: 10000 });
+  await page.waitForFunction(
+    (cid) => !!document.querySelector(`#sessList .sess-item[data-cid="${cid}"]`),
+    { timeout: 10000 },
+    visitorCid
+  );
+  const cardSel = `#sessList .sess-item[data-cid="${visitorCid}"]`;
+  const targetIp = await page.$eval(cardSel, (el) => el.dataset.ip || "");
+  assert(targetIp, "会话卡片缺少 IP");
+  const isLocal = /^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])(?::\d+)?$/.test(BASE);
+  if (isLocal) assertEqual(targetIp, "1.2.3.4", "本地测试应识别到 X-Forwarded-For 中的访客 IP");
+  const cardText = await page.$eval(cardSel, (el) => el.innerText || "");
+  assert(/访问首页/.test(cardText) && /获取验证码/.test(cardText), `会话卡片缺少操作摘要：${cardText.slice(0, 120)}`);
+
+  const cleanupBan = async () => {
+    try {
+      await fetch(`${BASE}/api/admin/bans?ip=${encodeURIComponent(targetIp)}`, {
+        method: "DELETE",
+        headers: { Cookie: adminCookie },
+      });
+    } catch (_) { /* 清理失败不掩盖主断言 */ }
+  };
+
+  try {
+    await page.$eval(`${cardSel} .sess-ban-btn`, (el) => el.click());
+    await page.waitForSelector("#banModal.open", { timeout: 3000 });
+    assertEqual(await page.$eval("#banIp", (el) => el.textContent.trim()), targetIp, "封禁弹窗目标 IP");
+
+    // 空理由：不发请求、不弹滑块
+    await page.click("#banSubmit");
+    await sleep(200);
+    const reasonTip = await page.$eval("#banErr", (el) => el.textContent.trim());
+    assert(/封禁理由/.test(reasonTip), `空理由应提示，实际：${reasonTip || "(空)"}`);
+    assertEqual(await page.$eval("#banModal", (m) => m.classList.contains("open")), true, "空理由不应关闭封禁弹窗");
+    assertEqual(
+      await page.$eval("#captchaModal", (m) => m.classList.contains("open")).catch(() => false),
+      false,
+      "空理由不应弹出验证码"
+    );
+
+    await page.type("#banReason", "e2e 测试：巡查发现批量刷接口");
+    await page.click("#banSubmit");
+    await page.waitForSelector("#captchaModal.open", { timeout: 5000 });
+    await waitCaptchaReady(page, "#captchaModal .slidercaptcha");
+    const banCapTitle = await page.$eval("#captchaDialogTitle", (el) => el.textContent.trim());
+    assert(/封禁/.test(banCapTitle), `封禁验证弹窗标题异常：${banCapTitle || "(空)"}`);
+
+    // 取消验证：不产生封禁，封禁弹窗保留
+    await page.click("#captchaModal .captcha-close");
+    await page.waitForFunction(() => {
+      const m = document.querySelector("#captchaModal");
+      return m && !m.classList.contains("open");
+    }, { timeout: 3000 });
+    await sleep(250);
+    const afterCancel = await page.evaluate(async (ip) => {
+      const r = await (await fetch("/api/admin/sessions")).json();
+      return {
+        modalOpen: document.querySelector("#banModal").classList.contains("open"),
+        banned: (r.bans || []).some((b) => b.ip === ip),
+      };
+    }, targetIp);
+    assert(afterCancel.modalOpen, "取消验证后封禁弹窗应保留");
+    assertEqual(afterCancel.banned, false, "取消验证后不应写入封禁记录");
+
+    // 再次提交并完成验证码
+    await page.click("#banSubmit");
+    await page.waitForSelector("#captchaModal.open", { timeout: 5000 });
+    await waitCaptchaReady(page, "#captchaModal .slidercaptcha");
+    await passCaptcha(page, "#captchaModal .slidercaptcha");
+    await page.waitForFunction(() => {
+      const m = document.querySelector("#banModal");
+      if (!m.classList.contains("open")) return true;
+      return ((document.querySelector("#banErr") || {}).textContent || "").trim().length > 0;
+    }, { timeout: 15000 });
+
+    const afterSubmit = await page.evaluate(() => ({
+      modalOpen: document.querySelector("#banModal").classList.contains("open"),
+      err: (document.querySelector("#banErr") || {}).textContent.trim(),
+    }));
+
+    if (isLocal) {
+      assert(!afterSubmit.modalOpen, `本地封禁应成功关闭弹窗，实际错误：${afterSubmit.err || "(无)"}`);
+      await page.waitForFunction(
+        (ip) => !!document.querySelector(`#sessBans .sess-ban-item[data-ip="${ip}"]`),
+        { timeout: 10000 },
+        targetIp
+      );
+      const banText = await page.$eval(`#sessBans .sess-ban-item[data-ip="${targetIp}"]`, (el) => el.innerText);
+      assert(/批量刷接口/.test(banText), `封禁记录应包含理由：${banText.slice(0, 120)}`);
+      const blockedPage = await http("/", { headers: visitorHeaders });
+      assertEqual(blockedPage.status, 403, "被封禁 IP 访问首页应 403");
+      const blockedApi = await http("/api/captcha/issue", { headers: visitorHeaders });
+      assertEqual(blockedApi.status, 403, "被封禁 IP 访问公开接口应 403");
+      const adminStill = await http("/api/admin/sessions", { headers: { Cookie: adminCookie } });
+      assertEqual(adminStill.status, 200, "封禁后后台接口仍应可访问");
+
+      // 界面解封
+      const dialogOk = new Promise((resolve) => page.once("dialog", async (d) => { await d.accept(); resolve(); }));
+      await page.click(`.sess-unban[data-ip="${targetIp}"]`);
+      await dialogOk;
+      await page.waitForFunction(
+        (ip) => !document.querySelector(`#sessBans .sess-ban-item[data-ip="${ip}"]`),
+        { timeout: 10000 },
+        targetIp
+      );
+      const restored = await http("/", { headers: visitorHeaders });
+      assertEqual(restored.status, 200, "解封后访问应恢复 200");
+    } else {
+      // 线上测试与管理员同出口 IP：应被「不能封禁当前管理端 IP」拦下，不留封禁数据
+      if (afterSubmit.modalOpen) {
+        assert(/不能封禁当前管理端/.test(afterSubmit.err), `线上封禁应被安全拦截，实际：${afterSubmit.err || "(空)"}`);
+        await page.click("#banCancel");
+        await sleep(150);
+      }
+    }
+  } finally {
+    await cleanupBan();
+    // 确保弹窗状态不会影响后续退出
+    await page.evaluate(() => {
+      const m = document.querySelector("#banModal");
+      if (m && m.classList.contains("open")) document.querySelector("#banCancel").click();
+      const cm = document.querySelector("#captchaModal");
+      if (cm && cm.classList.contains("open")) cm.querySelector(".captcha-close").click();
+    }).catch(() => {});
+    await sleep(150);
+  }
 
   await page.evaluate(() => fetch("/api/logout", { method: "POST" }));
   await sleep(300);
