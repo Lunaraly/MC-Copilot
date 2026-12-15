@@ -1240,6 +1240,14 @@ async function suiteAdmin(browser) {
         headers: { Cookie: adminCookie, ...visitorHeaders },
       });
       assertEqual(settingsAsBanned.status, 200, "被封禁 IP 带管理员登录仍应能访问后台设置接口");
+      // 尾部斜杠与无斜杠的目录写法也不应落到封禁 403
+      for (const edgePath of ["/login/", "/api/site/", "/api/status/", "/api/captcha/issue/", "/static", "/site-assets"]) {
+        const edgeRes = await http(edgePath, { headers: visitorHeaders });
+        assert(
+          edgeRes.status !== 403 && !/当前网络地址已被限制访问/.test(edgeRes.text || ""),
+          `边缘路径 ${edgePath} 不应返回封禁 403，实际 ${edgeRes.status}`
+        );
+      }
 
       // 界面解封
       const dialogOk = new Promise((resolve) => page.once("dialog", async (d) => { await d.accept(); resolve(); }));

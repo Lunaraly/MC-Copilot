@@ -67,7 +67,7 @@ async def _lifespan(_app: FastAPI):
 
 app = FastAPI(
     title="MC Copilot",
-    version="1.9.1",
+    version="1.9.2",
     docs_url="/api/docs",
     redoc_url=None,
     lifespan=_lifespan,
@@ -296,9 +296,13 @@ _BAN_EXEMPT_EXACT = {
 
 
 def _ban_exempt(path: str) -> bool:
-    if path in _BAN_EXEMPT_EXACT:
+    """路径是否不受 IP 封禁限制；忽略尾部斜杠差异（如 /login/ 与 /login 等价）。"""
+    norm = path.rstrip("/") or "/"
+    if norm in _BAN_EXEMPT_EXACT:
         return True
-    return path.startswith(("/api/admin", "/api/settings", "/admin/", "/static/", "/site-assets/"))
+    if norm in ("/static", "/site-assets"):
+        return True
+    return norm.startswith(("/api/admin", "/api/settings", "/admin/", "/static/", "/site-assets/"))
 
 
 def _guard_ip(request: Request) -> str:
