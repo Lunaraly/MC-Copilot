@@ -16,6 +16,8 @@ import threading
 import time
 from typing import Any
 
+import bans
+
 MAX_AGE = 24 * 3600  # 会话保留时长（秒）
 ACTIVE_WINDOW = 10 * 60  # 「活跃」判定窗口（秒）
 MAX_SESSIONS = 1500
@@ -95,6 +97,9 @@ def is_tracked(method: str, path: str) -> bool:
 def begin(ip: str, path: str, cid: str = "", ua: str = "") -> dict[str, Any] | None:
     """请求进入时登记一条待完成事件；不跟踪的路径返回 None。"""
     meta = TRACKED.get(path)
+    # 与封禁名单保持同样的 IP 规范化形式（IPv6 压缩、小写），否则同地址的不同写法
+    # 会被拆成两条会话，也匹配不上封禁记录
+    ip = bans.normalize(ip) or str(ip or "").strip()
     if not meta or not ip:
         return None
     code, label = meta

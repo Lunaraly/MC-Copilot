@@ -1096,6 +1096,15 @@ async function suiteAdmin(browser) {
   await http("/api/captcha/issue", { headers: visitorHeaders });
   await http("/api/captcha/issue", { headers: visitorHeaders });
 
+  // IPv6 同一地址的不同写法应规范化为压缩形式，避免会话与封禁记录对不上
+  const visitorCidV6 = crypto.createHash("sha256").update("mc-sess:e2e-sessions-v6").digest("hex").slice(0, 8);
+  const visitorHeadersV6 = {
+    "X-Client-Id": "e2e-sessions-v6",
+    "X-Forwarded-For": "2001:4860:4860:0:0:0:0:8888",
+    "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) E2E-Patrol/1.0",
+  };
+  await http("/api/captcha/issue", { headers: visitorHeadersV6 });
+
   const noTicketBan = await http("/api/admin/bans", {
     method: "POST",
     headers: { "Content-Type": "application/json", Cookie: adminCookie },
@@ -1117,7 +1126,15 @@ async function suiteAdmin(browser) {
   const targetIp = await page.$eval(cardSel, (el) => el.dataset.ip || "");
   assert(targetIp, "会话卡片缺少 IP");
   const isLocal = /^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])(?::\d+)?$/.test(BASE);
-  if (isLocal) assertEqual(targetIp, "1.2.3.4", "本地测试应识别到 X-Forwarded-For 中的访客 IP");
+  if (isLocal) {
+    assertEqual(targetIp, "1.2.3.4", "本地测试应识别到 X-Forwarded-For 中的访客 IP");
+    const sessList = await (
+      await fetch(`${BASE}/api/admin/sessions?limit=200`, { headers: { Cookie: adminCookie } })
+    ).json();
+    const v6Item = (sessList.items || []).find((it) => it.cid === visitorCidV6);
+    assert(v6Item, "IPv6 访客会话应出现在会话列表");
+    assertEqual(v6Item.ip, "2001:4860:4860::8888", "IPv6 会话 IP 应规范化为压缩形式");
+  }
   const cardText = await page.$eval(cardSel, (el) => el.innerText || "");
   assert(/访问首页/.test(cardText) && /获取验证码/.test(cardText), `会话卡片缺少操作摘要：${cardText.slice(0, 120)}`);
 
@@ -1198,10 +1215,27 @@ async function suiteAdmin(browser) {
       assert(/批量刷接口/.test(banText), `封禁记录应包含理由：${banText.slice(0, 120)}`);
       const blockedPage = await http("/", { headers: visitorHeaders });
       assertEqual(blockedPage.status, 403, "被封禁 IP 访问首页应 403");
-      const blockedApi = await http("/api/captcha/issue", { headers: visitorHeaders });
-      assertEqual(blockedApi.status, 403, "被封禁 IP 访问公开接口应 403");
+      const blockedChat = await http("/api/chat", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...visitorHeaders },
+        body: JSON.stringify({ message: "hi" }),
+      });
+      assertEqual(blockedChat.status, 403, "被封禁 IP 调用前台公开接口应 403");
+      // 登录与后台依赖的接口仍需放行，否则管理员无法登录解封
+      const loginPage = await http("/login", { headers: visitorHeaders });
+      assertEqual(loginPage.status, 200, "被封禁 IP 仍应能打开登录页");
+      const siteInfo = await http("/api/site", { headers: visitorHeaders });
+      assertEqual(siteInfo.status, 200, "被封禁 IP 仍应能获取站点信息");
+      const statusInfo = await http("/api/status", { headers: visitorHeaders });
+      assertEqual(statusInfo.status, 200, "被封禁 IP 仍应能获取运行状态");
+      const capForLogin = await http("/api/captcha/issue", { headers: visitorHeaders });
+      assertEqual(capForLogin.status, 200, "被封禁 IP 仍应能获取登录验证码");
       const adminStill = await http("/api/admin/sessions", { headers: { Cookie: adminCookie } });
       assertEqual(adminStill.status, 200, "封禁后后台接口仍应可访问");
+      const settingsAsBanned = await http("/api/settings", {
+        headers: { Cookie: adminCookie, ...visitorHeaders },
+      });
+      assertEqual(settingsAsBanned.status, 200, "被封禁 IP 带管理员登录仍应能访问后台设置接口");
 
       // 界面解封
       const dialogOk = new Promise((resolve) => page.once("dialog", async (d) => { await d.accept(); resolve(); }));

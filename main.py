@@ -67,7 +67,7 @@ async def _lifespan(_app: FastAPI):
 
 app = FastAPI(
     title="MC Copilot",
-    version="1.9.0",
+    version="1.9.1",
     docs_url="/api/docs",
     redoc_url=None,
     lifespan=_lifespan,
@@ -284,9 +284,13 @@ def _admin_enabled() -> bool:
     return ADMIN_ENABLED and bool(_admin_credentials() or APP_PASSWORD)
 
 
-# 这些路径不套用 IP 封禁：后台与登录必须始终可进，方便管理员解封误封地址
+# 这些路径不套用 IP 封禁：后台与登录必须始终可进，方便管理员解封误封地址。
+# 登录页 / 后台依赖的公开接口（站点信息、状态、滑块验证码、系统设置）也要放行，
+# 否则被封 IP 虽然能打开 /login 和 /admin，页面里的数据与验证码却被 403 挡掉。
 _BAN_EXEMPT_EXACT = {
     "/admin", "/login", "/api/login", "/api/logout",
+    "/api/site", "/api/status",
+    "/api/captcha/issue", "/api/captcha/check",
     "/api/health", "/healthz", "/favicon.ico",
 }
 
@@ -294,7 +298,13 @@ _BAN_EXEMPT_EXACT = {
 def _ban_exempt(path: str) -> bool:
     if path in _BAN_EXEMPT_EXACT:
         return True
-    return path.startswith(("/api/admin", "/admin/", "/static/", "/site-assets/"))
+    return path.startswith(("/api/admin", "/api/settings", "/admin/", "/static/", "/site-assets/"))
+
+
+def _guard_ip(request: Request) -> str:
+    """中间件统一使用的客户端 IP：与封禁名单同样的规范化形式（IPv6 压缩、小写）。"""
+    raw = _client_ip(request)
+    return bans.normalize(raw) or raw
 
 
 def _banned_response(request: Request) -> Response:
@@ -348,7 +358,7 @@ async def guard(request: Request, call_next):
 
     ip = ""
     if not _ban_exempt(path):
-        ip = _client_ip(request)
+        ip = _guard_ip(request)
         if bans.is_banned(ip):
             return _banned_response(request)
 
@@ -361,7 +371,7 @@ async def guard(request: Request, call_next):
             track = False
     if track:
         if not ip:
-            ip = _client_ip(request)
+            ip = _guard_ip(request)
         evt = sessions.begin(
             ip,
             path,
@@ -372,7 +382,7 @@ async def guard(request: Request, call_next):
 
     if request.method == "POST" and path.startswith("/api/"):
         if not ip:
-            ip = _client_ip(request)
+            ip = _guard_ip(request)
         # 每个接口单独计数。之前共用同一个桶，聊天、诊断这些 POST 会挤占
         # 反馈的 5 次/分钟配额，反馈就容易被误伤成 429。
         if path == "/api/chat":
