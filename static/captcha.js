@@ -1,6 +1,8 @@
 /* MC Copilot — 滑动拼图验证码（原生 JS，无第三方依赖）
  * 用法：const cap = new SliderCaptcha(el, { onSuccess(pass) { ... } });
  *       提交表单时带上 cap.getToken() 返回的 { ticket, randstr, check }
+ * 弹窗验证：const pass = await SliderCaptcha.verify({ title, subtitle });
+ *       验证通过返回 { ticket, randstr, check }，用户取消返回 null。
  */
 (() => {
   "use strict";
@@ -22,6 +24,9 @@
     successText: "验证成功",
     loadFailedText: "加载失败，点击右上角刷新",
     autoLoad: true,
+    // 与服务端参考实现保持一致：通过后自动换下一题，避免通行证被重复使用
+    autoResetOnSuccess: true,
+    resetDelay: 800,
     onSuccess: null,
     onFail: null,
   };
@@ -405,11 +410,22 @@
           if (stamp !== this.stamp) return;
           if (!data || !data.ticket || !data.randstr || !data.check) throw new Error("bad pass");
           this.checking = false;
+          this.challenge = "";
           this.pass = { ticket: data.ticket, randstr: data.randstr, check: data.check };
           this.sliderBox.classList.remove("sliderContainer_active", "sliderContainer_fail");
           this.sliderBox.classList.add("sliderContainer_success");
           this._setText(this.opts.successText, false);
           this._call(this.opts.onSuccess, this.pass);
+          // onSuccess 里可能已关闭弹窗并调用 invalidate()，此时 stamp 会变化，不再续跑
+          setTimeout(() => {
+            if (stamp !== this.stamp) return;
+            if (this.opts.autoResetOnSuccess) {
+              this.refresh();
+              return;
+            }
+            this._resetHandle();
+            this._setText(this.opts.barText, false);
+          }, this.opts.resetDelay);
         })
         .catch(() => fail());
     }
@@ -423,6 +439,137 @@
       }
     }
   }
+
+  /* ---------------- 弹窗验证（登录 / 反馈按钮共用） ---------------- */
+
+  let dialogUi = null;
+  let activeFinish = null;
+  let dialogPrevFocus = null;
+
+  function buildDialog() {
+    const modal = document.createElement("div");
+    modal.className = "captcha-modal";
+    modal.id = "captchaModal";
+    modal.setAttribute("aria-hidden", "true");
+
+    const box = document.createElement("div");
+    box.className = "captcha-dialog";
+    box.setAttribute("role", "dialog");
+    box.setAttribute("aria-modal", "true");
+    box.setAttribute("aria-labelledby", "captchaDialogTitle");
+    box.setAttribute("aria-describedby", "captchaDialogSub");
+    box.tabIndex = -1;
+
+    const head = document.createElement("div");
+    head.className = "captcha-dialog-head";
+
+    const titles = document.createElement("div");
+    const title = document.createElement("h3");
+    title.id = "captchaDialogTitle";
+    title.textContent = "安全验证";
+    const sub = document.createElement("p");
+    sub.id = "captchaDialogSub";
+    sub.textContent = "请拖动滑块完成拼图";
+    titles.appendChild(title);
+    titles.appendChild(sub);
+
+    const closeBtn = document.createElement("button");
+    closeBtn.type = "button";
+    closeBtn.className = "captcha-close";
+    closeBtn.setAttribute("aria-label", "关闭验证");
+    closeBtn.title = "关闭";
+    closeBtn.textContent = "×";
+
+    head.appendChild(titles);
+    head.appendChild(closeBtn);
+
+    const stage = document.createElement("div");
+    stage.className = "captcha-stage";
+
+    const foot = document.createElement("p");
+    foot.className = "captcha-dialog-foot";
+    foot.textContent = "验证通过后自动继续";
+
+    box.appendChild(head);
+    box.appendChild(stage);
+    box.appendChild(foot);
+    modal.appendChild(box);
+    document.body.appendChild(modal);
+
+    const ui = { modal, box, title, sub, closeBtn, stage, captcha: null };
+    ui.captcha = new SliderCaptcha(stage, {
+      autoLoad: false,
+      onSuccess(pass) {
+        settleDialog(pass);
+      },
+    });
+    modal.addEventListener("click", (e) => {
+      if (e.target === modal) settleDialog(null);
+    });
+    closeBtn.addEventListener("click", () => settleDialog(null));
+    // 捕获阶段拦住 Esc，避免同时关掉下面的反馈弹窗
+    window.addEventListener(
+      "keydown",
+      (e) => {
+        if (e.key !== "Escape" || !activeFinish) return;
+        e.preventDefault();
+        e.stopPropagation();
+        settleDialog(null);
+      },
+      true
+    );
+    return ui;
+  }
+
+  function ensureDialog() {
+    if (!dialogUi) dialogUi = buildDialog();
+    return dialogUi;
+  }
+
+  function settleDialog(value) {
+    const finish = activeFinish;
+    if (!finish) return;
+    activeFinish = null;
+    const ui = ensureDialog();
+    ui.modal.classList.remove("open");
+    ui.modal.setAttribute("aria-hidden", "true");
+    document.body.classList.remove("captcha-open");
+    // 关掉弹窗后丢弃当前题目与通行证，下次打开必定是新题
+    ui.captcha.invalidate();
+    const prev = dialogPrevFocus;
+    dialogPrevFocus = null;
+    if (prev && prev.focus) {
+      try {
+        prev.focus();
+      } catch (_) {}
+    }
+    finish(value);
+  }
+
+  /** 弹出验证码弹窗；通过时 resolve 通行证，取消/关闭时 resolve(null) */
+  SliderCaptcha.verify = function (options) {
+    const opts = options || {};
+    return new Promise((resolve) => {
+      const ui = ensureDialog();
+      if (activeFinish) settleDialog(null);
+      activeFinish = resolve;
+      dialogPrevFocus = document.activeElement;
+      ui.title.textContent = opts.title || "安全验证";
+      ui.sub.textContent = opts.subtitle || "请拖动滑块完成拼图";
+      ui.modal.classList.add("open");
+      ui.modal.setAttribute("aria-hidden", "false");
+      document.body.classList.add("captcha-open");
+      // 弹窗显示后再量宽度并重新发题，保证窄屏按容器等比缩放
+      ui.captcha.fit();
+      ui.captcha.load();
+      setTimeout(() => {
+        if (!activeFinish) return;
+        try {
+          ui.box.focus({ preventScroll: true });
+        } catch (_) {}
+      }, 30);
+    });
+  };
 
   window.SliderCaptcha = SliderCaptcha;
 })();

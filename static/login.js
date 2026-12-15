@@ -8,22 +8,13 @@
   const err = document.getElementById("err");
   const submit = document.getElementById("submit");
   const field = pw.closest(".field");
-  const capBox = document.getElementById("loginCaptcha");
 
   const params = new URLSearchParams(location.search);
   const rawNext = params.get("next") || "/admin";
   const next = rawNext.startsWith("/") && !rawNext.startsWith("//") ? rawNext : "/admin";
 
   let timer = null;
-
-  // 滑块必须在提交前拖过；通过后拿到的一次性通行证随登录请求一起发走
-  const captcha = capBox && window.SliderCaptcha
-    ? new SliderCaptcha(capBox, {
-        onSuccess() {
-          clearError();
-        },
-      })
-    : null;
+  let verifying = false;
 
   function showError(msg, focusPassword) {
     clearTimeout(timer);
@@ -58,7 +49,7 @@
 
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
-    if (submit.disabled) return;
+    if (submit.disabled || verifying) return;
 
     const password = pw.value.trim();
     if (!password) {
@@ -66,25 +57,41 @@
       return;
     }
 
-    const pass = captcha ? captcha.getToken() : null;
-    if (captcha && !pass) {
-      showError("请先拖动滑块完成验证", false);
-      if (capBox && capBox.scrollIntoView) capBox.scrollIntoView({ block: "nearest" });
+    clearError();
+
+    // 点击登录时弹出滑块验证，通过后拿到一次性通行证再提交登录
+    verifying = true;
+    let pass = null;
+    try {
+      if (window.SliderCaptcha && SliderCaptcha.verify) {
+        pass = await SliderCaptcha.verify({
+          title: "管理员登录验证",
+          subtitle: "拖动滑块完成拼图，验证通过后将继续登录",
+        });
+      } else {
+        showError("验证组件加载失败，请刷新页面后重试");
+      }
+    } finally {
+      verifying = false;
+    }
+    if (!pass) {
+      // 用户关闭了验证弹窗，留在登录页
+      pw.focus();
       return;
     }
 
-    clearError();
     submit.disabled = true;
     submit.classList.add("loading");
     submit.querySelector(".txt").textContent = "验证中";
 
     try {
-      const body = { password: password, remember: remember.checked };
-      if (pass) {
-        body.ticket = pass.ticket;
-        body.randstr = pass.randstr;
-        body.check = pass.check;
-      }
+      const body = {
+        password: password,
+        remember: remember.checked,
+        ticket: pass.ticket,
+        randstr: pass.randstr,
+        check: pass.check,
+      };
       const res = await fetch("/api/login", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -104,11 +111,8 @@
       } catch (_) {
         if (res.status === 429) detail = "请求过于频繁，请稍后再试";
       }
-      // 通行证一次有效，不管密码对不对都已经作废，换一道新题
-      if (captcha) captcha.reset();
       showError(detail);
     } catch (_) {
-      if (captcha) captcha.reset();
       showError("网络异常，请检查连接后重试");
     } finally {
       submit.disabled = false;

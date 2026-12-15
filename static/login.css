@@ -491,11 +491,6 @@ body {
 [data-theme="dark"] .themebtn .i-sun { display: block; }
 [data-theme="dark"] .themebtn .i-moon { display: none; }
 
-/* ============ 人机验证 ============ */
-.cap-field { margin-top:14px; }
-.cap-field > .lab { margin-bottom:8px; }
-.cap-field .slidercaptcha { margin:0; }
 @media (max-width: 420px) {
   .panel-head p { margin-bottom:14px; }
-  .cap-field { margin-top:12px; }
 }

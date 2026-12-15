@@ -355,7 +355,11 @@ async function passCaptcha(page, sel) {
   await page.mouse.up();
   await page.waitForFunction(
     (rootSel) => {
-      const b = document.querySelector(`${rootSel} .sliderContainer`);
+      const root = document.querySelector(rootSel);
+      if (!root) return true;
+      const dialog = root.closest(".captcha-modal");
+      if (dialog && !dialog.classList.contains("open")) return true;
+      const b = root.querySelector(".sliderContainer");
       return b && b.classList.contains("sliderContainer_success");
     },
     { timeout: 8000 },
@@ -446,7 +450,7 @@ async function suiteCaptcha(browser) {
   await page.close();
 }
 
-/** 反馈弹窗：未过滑块被拦截 → 拖动通过 → 提交成功 */
+/** 反馈弹窗：点击提交弹出验证码 → 取消不提交 → 拖动通过后提交成功 */
 async function suiteFeedback(browser) {
   const { page, assertClean, reset } = await newPage(browser);
   await page.goto(BASE + "/", { waitUntil: "networkidle2", timeout: 45000 });
@@ -461,18 +465,51 @@ async function suiteFeedback(browser) {
     const m = document.querySelector("#fbModal");
     return m && m.classList.contains("open");
   }, { timeout: 5000 });
-  await waitCaptchaReady(page, "#fbCaptcha");
+  const inlineCap = await page.$("#fbCaptcha");
+  assert(!inlineCap, "反馈表单里不应再常驻滑块验证码");
 
-  await page.type("#fbContent", "e2e 反馈提交流程：未拖动滑块应先被拦截");
+  // 内容太短时不弹验证码
+  await page.type("#fbContent", "短");
   await page.click("#fbSubmit");
-  await sleep(300);
-  const tip = await page.$eval("#fbResult", (el) => el.textContent.trim());
-  assert(/滑块/.test(tip), `未过滑块应提示，实际：${tip || "(空)"}`);
+  await sleep(250);
+  const shortTip = await page.$eval("#fbResult", (el) => el.textContent.trim());
+  assert(/至少 5 个字/.test(shortTip), `内容过短应提示，实际：${shortTip || "(空)"}`);
+  assertEqual(await page.$eval("#captchaModal", (m) => m.classList.contains("open")).catch(() => false), false, "内容过短不应弹出验证码");
+
+  await page.$eval("#fbContent", (el) => {
+    el.value = "";
+  });
+  await page.type("#fbContent", "e2e 反馈提交流程：点击提交后应弹出验证码");
+
+  // 点击提交：弹出验证码弹窗，而不是直接提交
+  await page.click("#fbSubmit");
+  await page.waitForSelector("#captchaModal.open", { timeout: 5000 });
+  await waitCaptchaReady(page, "#captchaModal .slidercaptcha");
+  const capTitle = await page.$eval("#captchaDialogTitle", (el) => el.textContent.trim());
+  assert(/反馈/.test(capTitle), `反馈验证弹窗标题异常：${capTitle || "(空)"}`);
   const doneHidden = await page.evaluate(() => document.querySelector("#fbDone").hidden);
-  assert(doneHidden, "未过滑块不应进入提交成功态");
+  assert(doneHidden, "弹出验证码时不应进入提交成功态");
 
-  await passCaptcha(page, "#fbCaptcha");
+  // Esc 关闭弹窗：取消提交，反馈弹窗仍停留在表单
+  await page.keyboard.press("Escape");
+  await page.waitForFunction(() => {
+    const m = document.querySelector("#captchaModal");
+    return m && !m.classList.contains("open");
+  }, { timeout: 3000 });
+  const afterCancel = await page.evaluate(() => ({
+    fbOpen: document.querySelector("#fbModal").classList.contains("open"),
+    doneHidden: document.querySelector("#fbDone").hidden,
+    content: document.querySelector("#fbContent").value,
+  }));
+  assert(afterCancel.fbOpen, "关闭验证码弹窗不应把反馈弹窗一起关掉");
+  assert(afterCancel.doneHidden, "取消验证后不应提交反馈");
+  assert(/弹出验证码/.test(afterCancel.content), "取消验证后应保留已填写内容");
+
+  // 再次点击提交：重新弹题，拖动通过后自动提交
   await page.click("#fbSubmit");
+  await page.waitForSelector("#captchaModal.open", { timeout: 5000 });
+  await waitCaptchaReady(page, "#captchaModal .slidercaptcha");
+  await passCaptcha(page, "#captchaModal .slidercaptcha");
   await page.waitForFunction(() => {
     const done = document.querySelector("#fbDone");
     return done && !done.hidden;
@@ -482,7 +519,7 @@ async function suiteFeedback(browser) {
   assertClean("反馈弹窗");
   await shot(page, "feedback-done");
 
-  // 关闭后再次打开：通行证已作废，必须重新验证
+  // 关闭后再次打开：表单已重置，仍需重新验证
   await page.click("#fbDoneClose");
   await sleep(300);
   await page.evaluate(() => {
@@ -493,13 +530,12 @@ async function suiteFeedback(browser) {
     const m = document.querySelector("#fbModal");
     return m && m.classList.contains("open");
   }, { timeout: 5000 });
-  await waitCaptchaReady(page, "#fbCaptcha");
   const reopened = await page.evaluate(() => ({
-    success: document.querySelector("#fbCaptcha .sliderContainer").classList.contains("sliderContainer_success"),
     content: (document.querySelector("#fbContent") || {}).value,
     doneHidden: document.querySelector("#fbDone").hidden,
+    capOpen: document.querySelector("#captchaModal").classList.contains("open"),
   }));
-  assert(!reopened.success, "再次打开反馈弹窗时不应保留上次的验证成功状态");
+  assert(!reopened.capOpen, "再次打开反馈弹窗时不应自动弹出验证码");
   assertEqual(reopened.content, "", "再次打开反馈弹窗应清空上次填写的内容");
   assert(reopened.doneHidden, "再次打开反馈弹窗应回到表单而不是成功页");
 
@@ -969,32 +1005,61 @@ async function suiteAdmin(browser) {
   await cdp.send("Network.clearBrowserCookies");
   await page.goto(BASE + "/login", { waitUntil: "networkidle2", timeout: 45000 });
   reset();
-  await waitCaptchaReady(page, "#loginCaptcha");
+  const inlineCap = await page.$("#loginCaptcha");
+  assert(!inlineCap, "登录页不应再常驻滑块验证码");
 
-  // 没拖滑块直接点登录：前端应拦下并提示
+  // 空密码不弹验证码，直接提示
+  await page.click("#submit");
+  await sleep(250);
+  const emptyTip = await page.$eval("#err", (el) => el.textContent.trim());
+  assert(/输入管理密码/.test(emptyTip), `空密码应提示，实际：${emptyTip || "(空)"}`);
+  assertEqual(await page.$eval("#captchaModal", (m) => m.classList.contains("open")).catch(() => false), false, "空密码不应弹出验证码");
+
   await page.type("#pw", "e2e-definitely-wrong");
   await page.click("#submit");
-  await sleep(300);
-  const tip = await page.$eval("#err", (el) => el.textContent.trim());
-  assert(/滑块/.test(tip), `未过滑块应提示先验证，实际：${tip || "(空)"}`);
-  assertEqual(await page.evaluate(() => location.pathname), "/login", "未过滑块不应发起登录跳转");
+  await page.waitForSelector("#captchaModal.open", { timeout: 5000 });
+  await waitCaptchaReady(page, "#captchaModal .slidercaptcha");
+  const capTitle = await page.$eval("#captchaDialogTitle", (el) => el.textContent.trim());
+  assert(/登录/.test(capTitle), `登录验证弹窗标题异常：${capTitle || "(空)"}`);
+  assertEqual(await page.evaluate(() => location.pathname), "/login", "验证通过前不应发起登录跳转");
 
-  // 过滑块 + 错误密码：服务端应返回 401 文案，且验证码自动换新题
-  await passCaptcha(page, "#loginCaptcha");
+  // 关闭按钮取消验证：留在登录页，不发起请求
+  await page.click("#captchaModal .captcha-close");
+  await page.waitForFunction(() => {
+    const m = document.querySelector("#captchaModal");
+    return m && !m.classList.contains("open");
+  }, { timeout: 3000 });
+  await sleep(250);
+  const errAfterCancel = await page.$eval("#err", (el) => ({
+    text: el.textContent.trim(),
+    shown: el.classList.contains("show"),
+  }));
+  assert(!errAfterCancel.shown, `取消验证后不应出现登录错误：${errAfterCancel.text}`);
+  assertEqual(await page.evaluate(() => location.pathname), "/login", "取消验证后应留在登录页");
+
+  // 再次点击：重新弹出验证码；通过 + 错误密码应由服务端返回 401 文案
   await page.click("#submit");
+  await page.waitForSelector("#captchaModal.open", { timeout: 5000 });
+  await waitCaptchaReady(page, "#captchaModal .slidercaptcha");
+  await passCaptcha(page, "#captchaModal .slidercaptcha");
   await page.waitForFunction(
     () => /密码不正确|密码错误/.test((document.querySelector("#err") || {}).textContent || ""),
     { timeout: 10000 }
   );
-  await waitCaptchaReady(page, "#loginCaptcha");
+  await page.waitForFunction(() => {
+    const m = document.querySelector("#captchaModal");
+    return m && !m.classList.contains("open");
+  }, { timeout: 3000 });
 
-  // 再拖一次新题 + 正确密码：进入后台
-  await passCaptcha(page, "#loginCaptcha");
+  // 输入正确密码，点击登录后再次弹题，通过后进入后台
   await page.$eval("#pw", (el) => {
     el.value = "";
   });
   await page.type("#pw", PASSWORD);
   await page.click("#submit");
+  await page.waitForSelector("#captchaModal.open", { timeout: 5000 });
+  await waitCaptchaReady(page, "#captchaModal .slidercaptcha");
+  await passCaptcha(page, "#captchaModal .slidercaptcha");
   await page.waitForFunction(() => location.pathname === "/admin", { timeout: 15000 });
   await page.waitForSelector(".acc-head", { timeout: 10000 });
 
