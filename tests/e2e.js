@@ -1086,6 +1086,7 @@ async function suiteAdmin(browser) {
   assertEqual(stats.status, 200, "登录后后台接口状态码");
 
   // ---- 会话管理：巡查访客会话、封禁 IP（提交前必须过滑块） ----
+  const isLocal = /^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])(?::\d+)?$/.test(BASE);
   const visitorCid = crypto.createHash("sha256").update("mc-sess:e2e-sessions").digest("hex").slice(0, 8);
   const visitorHeaders = {
     "X-Client-Id": "e2e-sessions",
@@ -1096,14 +1097,18 @@ async function suiteAdmin(browser) {
   await http("/api/captcha/issue", { headers: visitorHeaders });
   await http("/api/captcha/issue", { headers: visitorHeaders });
 
-  // IPv6 同一地址的不同写法应规范化为压缩形式，避免会话与封禁记录对不上
-  const visitorCidV6 = crypto.createHash("sha256").update("mc-sess:e2e-sessions-v6").digest("hex").slice(0, 8);
-  const visitorHeadersV6 = {
-    "X-Client-Id": "e2e-sessions-v6",
-    "X-Forwarded-For": "2001:4860:4860:0:0:0:0:8888",
-    "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) E2E-Patrol/1.0",
-  };
-  await http("/api/captcha/issue", { headers: visitorHeadersV6 });
+  // IPv6 同一地址的不同写法应规范化为压缩形式，避免会话与封禁记录对不上。
+  // 仅在本地模拟：线上走 CDN 时访客头会被覆盖成同一出口 IP，会影响后面按 cid 找卡片。
+  let visitorCidV6 = "";
+  if (isLocal) {
+    visitorCidV6 = crypto.createHash("sha256").update("mc-sess:e2e-sessions-v6").digest("hex").slice(0, 8);
+    const visitorHeadersV6 = {
+      "X-Client-Id": "e2e-sessions-v6",
+      "X-Forwarded-For": "2001:4860:4860:0:0:0:0:8888",
+      "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) E2E-Patrol/1.0",
+    };
+    await http("/api/captcha/issue", { headers: visitorHeadersV6 });
+  }
 
   const noTicketBan = await http("/api/admin/bans", {
     method: "POST",
@@ -1125,7 +1130,6 @@ async function suiteAdmin(browser) {
   const cardSel = `#sessList .sess-item[data-cid="${visitorCid}"]`;
   const targetIp = await page.$eval(cardSel, (el) => el.dataset.ip || "");
   assert(targetIp, "会话卡片缺少 IP");
-  const isLocal = /^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])(?::\d+)?$/.test(BASE);
   if (isLocal) {
     assertEqual(targetIp, "1.2.3.4", "本地测试应识别到 X-Forwarded-For 中的访客 IP");
     const sessList = await (
