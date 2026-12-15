@@ -611,6 +611,15 @@
 .btn.danger:hover { background:var(--danger); filter:brightness(.95); border-color:transparent; }
 .btn.danger:disabled { background:var(--surface-3); color:var(--dim); box-shadow:none; filter:none; }
 
+.sess-capstats {
+  display:flex; align-items:center; gap:6px 12px; flex-wrap:wrap;
+  margin:10px 0 0; padding:9px 12px;
+  border:1px solid var(--line); border-radius:var(--r-sm);
+  background:var(--surface-2); font-size:var(--fs-2xs); color:var(--dim);
+}
+.sess-capstats .sess-cap-label { color:var(--muted); font-weight:600; }
+.sess-capstats b { margin-left:2px; color:var(--text); font-weight:620; font-variant-numeric:tabular-nums; }
+
 .sess-ban-box {
   padding:12px 14px; margin-bottom:12px;
   background:rgba(var(--danger-rgb), .055);

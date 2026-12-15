@@ -67,7 +67,7 @@ async def _lifespan(_app: FastAPI):
 
 app = FastAPI(
     title="MC Copilot",
-    version="1.9.3",
+    version="1.9.4",
     docs_url="/api/docs",
     redoc_url=None,
     lifespan=_lifespan,
@@ -1019,6 +1019,7 @@ def admin_sessions(limit: int = 60) -> dict[str, Any]:
         "items": items,
         "stats": sessions.stats(),
         "bans": active_bans,
+        "captcha": captcha.stats(),
         "now": time.time(),
         "max_days": bans.MAX_DAYS,
         "reason_max": bans.REASON_MAX,

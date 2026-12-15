@@ -535,6 +535,17 @@
     elBanned.textContent = bans.length;
     elBanned.classList.toggle("hot", bans.length > 0);
 
+    const cap = data.captcha || {};
+    const capEl = $("#sessCapStats");
+    if (capEl) {
+      capEl.innerHTML = `<span class="sess-cap-label">验证码（本次运行）</span>
+        <span>发题 <b>${Number(cap.issued || 0)}</b></span>
+        <span>通过 <b>${Number(cap.passed || 0)}</b></span>
+        <span>失败 <b>${Number(cap.failed || 0)}</b></span>
+        <span>限流 <b>${Number(cap.rate_limited || 0)}</b></span>
+        <span>待答 <b>${Number(cap.active_challenges || 0)}</b></span>`;
+    }
+
     const meta = $("#metaSess");
     if (meta) {
       meta.textContent = st.active ? `${st.active} 个活跃` : `${st.total || 0} 个会话`;

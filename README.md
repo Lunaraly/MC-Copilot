@@ -3,7 +3,7 @@
 给服主用的运维控制台：把 `latest.log` 或崩溃报告丢进去，30 秒内给出问题定位、修复步骤和可转发的诊断报告。
 纯本地规则引擎驱动，**不配置任何 API Key 也能完整使用**；需要更强的自然语言问答时，可接入任意 OpenAI 兼容接口。
 
-当前版本 **v1.9.3**（2026-12-15） · [部署指南](DEPLOY.md) · [更新记录](CHANGELOG.md) · MIT
+当前版本 **v1.9.4**（2026-12-15） · [部署指南](DEPLOY.md) · [更新记录](CHANGELOG.md) · MIT
 
 > 部署步骤见 [DEPLOY.md](DEPLOY.md)，版本变化见 [CHANGELOG.md](CHANGELOG.md)，接口说明见下文。
 
@@ -104,6 +104,8 @@ Key 只写入本机 `data/settings.json`，不会上传到其他位置。未配�
 APP_PASSWORD='换成你的密码' PORT=8000 bash run.sh
 ```
 
+验证码参数也可用环境变量覆盖（超出合理范围的取值会自动裁剪）：`CAPTCHA_TOLERANCE`（默认 3）、`CAPTCHA_MAX_TRIES`（3）、`CAPTCHA_TTL`（120，单题有效秒数）、`CAPTCHA_MIN_ELAPSED`（0.4，最短答题秒数）、`CAPTCHA_ISSUE_LIMIT`（60）、`CAPTCHA_CHECK_LIMIT`（60）、`CAPTCHA_WINDOW`（600，限流窗口秒数）、`CAPTCHA_MAX_CHALLENGES`（5，单 IP 同时保留题目数）、`CAPTCHA_PASS_TTL`（120，通行证有效秒数）、`CAPTCHA_MAX_TRAIL`（800）、`CAPTCHA_MAX_CHALLENGES_TOTAL`（3000）、`CAPTCHA_MAX_PASSES_TOTAL`（3000）。
+
 ## 目录结构
 
 ```
@@ -152,7 +154,7 @@ mc-copilot/
 | GET/POST | `/api/settings` | 读取 / 保存 AI 配置 |
 | POST | `/api/settings/test` | 测试大模型连通性 |
 | GET | `/api/commands` | 命令速查数据 |
-| GET | `/api/captcha/issue` | 公开。发一道滑块拼图题，返回 `bg` / `piece` / `y` / `challenge`（答案只留服务端） |
+| GET | `/api/captcha/issue` | 公开。发一道滑块拼图题，返回 `bg` / `piece` / `challenge`（答案只留服务端） |
 | POST | `/api/captcha/check` | 公开。JSON：`challenge` / `offset` / `trail` / `trailX`（横向轨迹）/ `scope`（用途：`login` / `feedback` / `ban`）；通过后签发绑定该用途的一次性 `ticket` / `randstr` / `check` |
 | POST | `/api/feedback` | 公开。JSON：`type` / `content` / `contact` / `page` / `ua` / `viewport` + 通行证 `ticket` / `randstr` / `check` |
 | GET | `/api/admin/feedback?status=` | 后台。`open` / `done` / `all`，返回列表与计数 |
@@ -163,7 +165,7 @@ mc-copilot/
 | DELETE | `/api/admin/audit` | 后台。清空审计日志 |
 | GET | `/api/admin/stats?days=` | 后台。访问与使用概览，`days` 取值 1~90，默认 14 |
 | DELETE | `/api/admin/stats` | 后台。清空统计数据 |
-| GET | `/api/admin/sessions?limit=` | 后台。会话管理：近 24 小时访客会话、风险标记与已封禁 IP 列表 |
+| GET | `/api/admin/sessions?limit=` | 后台。会话管理：近 24 小时访客会话、风险标记、已封禁 IP 列表与验证码本次运行计数 |
 | POST | `/api/admin/bans` | 后台。JSON：`ip` / `reason` / `days`（0 为永久）+ 通行证 `ticket` / `randstr` / `check`；封禁前必须过滑块 |
 | DELETE | `/api/admin/bans?ip=` | 后台。解封指定 IP |
 | POST | `/api/share` | 公开。把本浏览器最近一次诊断固化为分享链接，返回 `id` / `url` / `expires_at` |
@@ -230,7 +232,7 @@ AI 对话默认只回答《我的世界》相关问题，判定分三层，全�
 - 诊断结束后会在 `data/analysis/` 存一份**摘要**（评分、问题、最多 6 行证据），按浏览器匿名 ID 分文件隔离，**1 天后自动删除**；落盘前 IPv4/IPv6 已脱敏。访客重新诊断会覆盖旧记录，也可调用 `DELETE /api/analysis/last` 立即清除。
 - 访客提交的**意见反馈**存在 `data/feedback.json`（600），含脱敏 IP、页面、屏幕尺寸与可选联系方式；默认保留 90 天、最多 500 条，可在后台删除或清空。
 - **安全审计**只记录被拦截的对话，不保存正常问答；`data/audit/*.jsonl` 权限 600，IP 脱敏，危险类命中词打码，默认 30 天自动删除。
-- **人机验证**：后台登录与意见反馈都要求先通过滑动拼图验证码。题目与答案只保存在**服务端进程内存**（答案不随响应下发，重启即失效），答对后签发 120 秒有效、按用途隔离的一次性通行证（登录 / 反馈 / 封禁互不通用）；校验同时检查偏移、纵向与横向拖动轨迹、最短耗时，单题最多试 3 次；同一 IP 10 分钟内最多发题 60 次、校验 60 次。验证不落盘、不写日志，完成后不会在浏览器留下追踪 cookie。普通拖偏一次只记录明细，不会直接标为风险会话；频繁失败触发限流时才记风险。
+- **人机验证**：后台登录与意见反馈都要求先通过滑动拼图验证码。题目与答案只保存在**服务端进程内存**（答案不随响应下发，重启即失效），答对后签发 120 秒有效、按用途隔离的一次性通行证（登录 / 反馈 / 封禁互不通用）；校验同时检查偏移、纵向与横向拖动轨迹、最短耗时，单题最多试 3 次；同一 IP 10 分钟内最多发题 60 次、校验 60 次。每道题的拼图轮廓从多种形状中随机选择，边缘高光与背景亮度、干扰线也随机变化，素材统一为 512×312 并压缩；滑块支持键盘方向键移动、回车提交，弹窗打开后 Tab 焦点限制在弹窗内，读屏可朗读状态变化；系统手势打断（`pointercancel`）只复位不提交，加载失败可点击文字重试。发题 / 通过 / 失败 / 限流计数在后台「会话管理」中展示（仅本次进程运行期间）。验证不落盘、不写日志，完成后不会在浏览器留下追踪 cookie。普通拖偏一次只记录明细，不会直接标为风险会话；频繁失败触发限流时才记风险。
 - **分享链接**由访客主动生成：把最近一次诊断的摘要固化成静态快照，ID 随机不可枚举，默认 1 天自动删除；页面带 `noindex`、`no-store` 与严格 CSP（不加载任何脚本），内容可能含玩家名与日志片段，分享页上已明确提示。
 - **真实 IP 取信**：部署在 EdgeOne 后面时优先读 `EO-Connecting-IP`（CDN 覆盖写），其次取 `X-Forwarded-For` 倒数第二段；伪造任何转发头都无法绕过限流与登录失败计数。
 - **会话管理**仅管理员可见：按 IP 在服务进程内存保留近 24 小时的入口、设备、操作摘要与最近 12 条操作明细，不写磁盘、服务重启即清空；后台请求与后台登录验证码不计入访客会话。封禁名单存 `data/bans.json`（权限 600），记录 IP、理由、时长；封禁只拦截前台页面与公开接口，后台、登录页及其依赖接口（站点信息、运行状态、滑块验证码、系统设置）保持可访问，避免误封管理员自己后无法登录和解封；会话与封禁名单统一使用规范化 IP（IPv6 压缩、小写）。

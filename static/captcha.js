@@ -22,7 +22,7 @@
     loadingText: "加载中",
     failedText: "请再试一次",
     successText: "验证成功",
-    loadFailedText: "加载失败，点击右上角刷新",
+    loadFailedText: "加载失败，点击重试",
     rateLimitText: "操作过于频繁，请稍后再试",
     // 通行证用途，与服务端校验接口的 scope 对应：login / feedback / ban
     scope: "",
@@ -72,6 +72,8 @@
       this.originY = 0;
       this.trail = [];
       this.trailX = [];
+      this.kbdLeft = 0;
+      this._loadCtrl = null;
 
       this._build();
       this._bind();
@@ -111,7 +113,11 @@
       const slider = document.createElement("div");
       slider.className = "captcha-slider";
       slider.setAttribute("role", "slider");
-      slider.setAttribute("aria-label", "拖动滑块完成拼图");
+      slider.setAttribute("aria-label", "拖动滑块完成拼图，也可用左右方向键调整后按回车提交");
+      slider.setAttribute("aria-valuemin", "0");
+      slider.setAttribute("aria-valuemax", String(this.width - RAIL - 20));
+      slider.setAttribute("aria-valuenow", "0");
+      slider.setAttribute("aria-orientation", "horizontal");
       slider.tabIndex = 0;
 
       const icon = document.createElement("i");
@@ -121,6 +127,9 @@
 
       const text = document.createElement("span");
       text.className = "sliderText";
+      text.setAttribute("role", "status");
+      text.setAttribute("aria-live", "polite");
+      text.setAttribute("aria-atomic", "true");
 
       box.appendChild(mask);
       box.appendChild(slider);
@@ -150,10 +159,16 @@
       this.refreshBtn.addEventListener("click", () => this.refresh());
 
       this.slider.addEventListener("pointerdown", (e) => this._onDown(e));
+      this.slider.addEventListener("keydown", (e) => this._onKey(e));
       // move/up 挂在 window 上，拖出滑轨甚至拖出组件也能继续跟随、松手结算
       window.addEventListener("pointermove", (e) => this._onMove(e));
       window.addEventListener("pointerup", (e) => this._onUp(e));
-      window.addEventListener("pointercancel", (e) => this._onUp(e));
+      // 系统手势打断、切后台等触发的 pointercancel 只复位，不当作正常松手提交
+      window.addEventListener("pointercancel", () => this._onCancel());
+      // 加载失败后点击提示文字可重试
+      this.text.addEventListener("click", () => {
+        if (!this.loaded && !this.loading) this.load();
+      });
 
       this._onResize = () => this.fit();
       window.addEventListener("resize", this._onResize);
@@ -232,8 +247,10 @@
       this.slider.style.left = "0px";
       this.blockCanvas.style.left = "0px";
       this.mask.style.width = "0px";
+      this.slider.setAttribute("aria-valuenow", "0");
       this.dragging = false;
       this.moveX = -1;
+      this.kbdLeft = 0;
       this.trail = [];
       this.trailX = [];
     }
@@ -242,6 +259,13 @@
 
     load() {
       const stamp = ++this.stamp;
+      // 快速连续刷新时中止上一次还没回来的发题请求，避免多耗配额
+      if (this._loadCtrl) {
+        try {
+          this._loadCtrl.abort();
+        } catch (_) {}
+        this._loadCtrl = null;
+      }
       this.pass = null;
       this.challenge = "";
       this.loaded = false;
@@ -251,9 +275,11 @@
       this.bgCanvas.classList.add("placeholder");
       this.bgCtx.clearRect(0, 0, this.bgCanvas.width, this.bgCanvas.height);
       this.blockCtx.clearRect(0, 0, this.blockCanvas.width, this.blockCanvas.height);
+      this.text.classList.remove("can-retry");
       this._setText(this.opts.loadingText, true);
 
       const ctrl = new AbortController();
+      this._loadCtrl = ctrl;
       const timer = setTimeout(() => {
         try {
           ctrl.abort();
@@ -269,6 +295,7 @@
         .then(readJson)
         .then((data) => {
           clearTimeout(timer);
+          if (this._loadCtrl === ctrl) this._loadCtrl = null;
           if (stamp !== this.stamp) return null;
           if (!data || !data.bg || !data.piece || typeof data.challenge !== "string") {
             throw new Error("bad payload");
@@ -277,12 +304,14 @@
         })
         .catch((err) => {
           clearTimeout(timer);
+          if (this._loadCtrl === ctrl) this._loadCtrl = null;
           if (stamp !== this.stamp) return;
           this.loading = false;
           this.loaded = false;
           this.challenge = "";
           const limited = err && err.status === 429;
           const msg = limited ? err.detail || this.opts.rateLimitText : this.opts.loadFailedText;
+          if (!limited) this.text.classList.add("can-retry");
           this._setText(msg, false, true);
           this._call(this.opts.onFail);
         });
@@ -342,6 +371,7 @@
     _onDown(e) {
       if (this.checking || this.dragging || !this.challenge || this.pass) return;
       if (typeof e.button === "number" && e.button !== 0) return;
+      this._resetHandle();
       this.dragging = true;
       this.originX = e.clientX;
       this.originY = e.clientY;
@@ -367,6 +397,7 @@
       const blockLeft = ((this.width - RAIL - 20) / (this.width - RAIL)) * dx;
       this.blockCanvas.style.left = `${blockLeft}px`;
       this.mask.style.width = `${dx + 4}px`;
+      this.slider.setAttribute("aria-valuenow", String(Math.round(blockLeft)));
       this.trail.push(Math.round((e.clientY - this.originY) / this.scale));
       this.trailX.push(Math.round(blockLeft));
     }
@@ -378,6 +409,58 @@
       if (this.moveX < 0 || this.checking) return;
       const left = parseFloat(this.blockCanvas.style.left) || 0;
       this._submit(left, this.trail.slice(), this.trailX.slice());
+    }
+
+    _onCancel() {
+      if (!this.dragging) return;
+      this._resetHandle();
+      this._setText(this.opts.barText, false);
+    }
+
+    _onKey(e) {
+      if (this.checking || !this.loaded || !this.challenge || this.pass) return;
+      const key = e.key;
+      const maxLeft = this.width - RAIL - 20;
+      const ratio = maxLeft / (this.width - RAIL);
+
+      if (key === "ArrowRight" || key === "ArrowLeft" || key === "Home" || key === "End") {
+        e.preventDefault();
+        let next = this.kbdLeft;
+        if (key === "Home") next = 0;
+        else if (key === "End") next = maxLeft;
+        else {
+          const step = e.shiftKey ? 20 : 5;
+          next = Math.max(0, Math.min(maxLeft, this.kbdLeft + (key === "ArrowRight" ? step : -step)));
+        }
+        if (next === this.kbdLeft) return;
+        this.kbdLeft = next;
+        const dx = next / ratio;
+        this.dragging = false;
+        this.moveX = dx;
+        this.sliderBox.classList.add("sliderContainer_active");
+        this.sliderBox.classList.remove("sliderContainer_success", "sliderContainer_fail");
+        this.slider.style.left = `${dx - 1}px`;
+        this.blockCanvas.style.left = `${next}px`;
+        this.mask.style.width = `${dx + 4}px`;
+        this.slider.setAttribute("aria-valuenow", String(Math.round(next)));
+        this._setText(this.opts.barText, false);
+        this.trail.push(0);
+        this.trailX.push(Math.round(next));
+        return;
+      }
+
+      if (key === "Enter" || key === " ") {
+        if (this.kbdLeft <= 0) return;
+        e.preventDefault();
+        const trail = this.trail.slice();
+        const trailX = this.trailX.slice();
+        // 键盘步进次数可能少于 5 次，补齐同值点以满足轨迹最短长度要求
+        while (trail.length < 5) {
+          trail.push(trail.length ? trail[trail.length - 1] : 0);
+          trailX.push(trailX.length ? trailX[trailX.length - 1] : Math.round(this.kbdLeft));
+        }
+        this._submit(Math.round(this.kbdLeft), trail, trailX);
+      }
     }
 
     /* ---------------- 校验 ---------------- */
@@ -473,6 +556,16 @@
   let activeFinish = null;
   let dialogPrevFocus = null;
 
+  function dialogFocusables(box) {
+    const sel =
+      'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+    return Array.prototype.slice.call(box.querySelectorAll(sel)).filter((el) => {
+      if (el.disabled) return false;
+      const r = el.getBoundingClientRect();
+      return r.width > 0 && r.height > 0;
+    });
+  }
+
   function buildDialog() {
     const modal = document.createElement("div");
     modal.className = "captcha-modal";
@@ -534,14 +627,41 @@
       if (e.target === modal) settleDialog(null);
     });
     closeBtn.addEventListener("click", () => settleDialog(null));
-    // 捕获阶段拦住 Esc，避免同时关掉下面的反馈弹窗
+    // 捕获阶段拦住 Esc / Tab：Esc 关弹窗，Tab 焦点只在弹窗内循环
     window.addEventListener(
       "keydown",
       (e) => {
-        if (e.key !== "Escape" || !activeFinish) return;
-        e.preventDefault();
-        e.stopPropagation();
-        settleDialog(null);
+        if (!activeFinish) return;
+        const ui = ensureDialog();
+        if (e.key === "Escape") {
+          e.preventDefault();
+          e.stopPropagation();
+          settleDialog(null);
+          return;
+        }
+        if (e.key === "Tab") {
+          const list = dialogFocusables(ui.box);
+          if (!list.length) {
+            e.preventDefault();
+            ui.box.focus();
+            return;
+          }
+          const first = list[0];
+          const last = list[list.length - 1];
+          const active = document.activeElement;
+          if (active === ui.box || !ui.box.contains(active)) {
+            e.preventDefault();
+            (e.shiftKey ? last : first).focus();
+            return;
+          }
+          if (e.shiftKey && active === first) {
+            e.preventDefault();
+            last.focus();
+          } else if (!e.shiftKey && active === last) {
+            e.preventDefault();
+            first.focus();
+          }
+        }
       },
       true
     );

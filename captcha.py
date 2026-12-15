@@ -18,24 +18,41 @@ import threading
 import time
 from typing import Any
 
-from PIL import Image, ImageChops, ImageDraw, ImageFilter
+from PIL import Image, ImageChops, ImageDraw, ImageEnhance, ImageFilter
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 ASSETS_DIR = os.path.join(BASE_DIR, "assets", "captcha")
 
-# 可调参数，与 PHP 版保持一致
-TOLERANCE = 3  # 拼图对齐容差（像素）
-MAX_TRIES = 3  # 单道题最多校验次数
-TTL = 120  # 单道题有效期（秒）
-MIN_ELAPSED = 0.4  # 最短答题耗时（秒），过快视为脚本
-ISSUE_LIMIT = 60  # 同一 IP 每 10 分钟最多发题次数
-CHECK_LIMIT = 60  # 同一 IP 每 10 分钟最多校验次数
-WINDOW = 600  # 限流统计窗口（秒）
-MAX_CHALLENGES = 5  # 同一 IP 同时保留的题目数
-PASS_TTL = 120  # 通行证有效期（秒）
-MAX_TRAIL = 800  # 轨迹最多点数
-MAX_CHALLENGES_TOTAL = 3000  # 全局题目上限，防内存被刷爆
-MAX_PASSES_TOTAL = 3000
+
+def _env_int(name: str, default: int, lo: int, hi: int) -> int:
+    try:
+        value = int(os.environ.get(name, "") or default)
+    except (TypeError, ValueError):
+        return default
+    return max(lo, min(hi, value))
+
+
+def _env_float(name: str, default: float, lo: float, hi: float) -> float:
+    try:
+        value = float(os.environ.get(name, "") or default)
+    except (TypeError, ValueError):
+        return default
+    return max(lo, min(hi, value))
+
+
+# 可调参数，默认值与 PHP 版保持一致；线上可通过 CAPTCHA_* 环境变量覆盖，不改代码即可调参
+TOLERANCE = _env_int("CAPTCHA_TOLERANCE", 3, 1, 15)  # 拼图对齐容差（像素）
+MAX_TRIES = _env_int("CAPTCHA_MAX_TRIES", 3, 1, 10)  # 单道题最多校验次数
+TTL = _env_int("CAPTCHA_TTL", 120, 10, 1800)  # 单道题有效期（秒）
+MIN_ELAPSED = _env_float("CAPTCHA_MIN_ELAPSED", 0.4, 0.0, 10.0)  # 最短答题耗时（秒）
+ISSUE_LIMIT = _env_int("CAPTCHA_ISSUE_LIMIT", 60, 1, 100000)  # 同一 IP 每窗口最多发题次数
+CHECK_LIMIT = _env_int("CAPTCHA_CHECK_LIMIT", 60, 1, 100000)  # 同一 IP 每窗口最多校验次数
+WINDOW = _env_int("CAPTCHA_WINDOW", 600, 10, 86400)  # 限流统计窗口（秒）
+MAX_CHALLENGES = _env_int("CAPTCHA_MAX_CHALLENGES", 5, 1, 50)  # 同一 IP 同时保留的题目数
+PASS_TTL = _env_int("CAPTCHA_PASS_TTL", 120, 10, 1800)  # 通行证有效期（秒）
+MAX_TRAIL = _env_int("CAPTCHA_MAX_TRAIL", 800, 10, 2000)  # 轨迹最多点数
+MAX_CHALLENGES_TOTAL = _env_int("CAPTCHA_MAX_CHALLENGES_TOTAL", 3000, 100, 100000)
+MAX_PASSES_TOTAL = _env_int("CAPTCHA_MAX_PASSES_TOTAL", 3000, 100, 100000)
 # 通行证按用途隔离，不同业务接口只认自己签发的那一类
 SCOPES = ("login", "feedback", "ban")
 
@@ -56,20 +73,62 @@ class CaptchaRateError(CaptchaError):
 
 
 _lock = threading.Lock()
+_stats_lock = threading.Lock()
 _challenges: dict[str, dict[str, Any]] = {}
 _passes: dict[str, dict[str, Any]] = {}
 _rates: dict[str, list[float]] = {}
 _bg_cache: dict[str, Image.Image] = {}
 _last_prune = 0.0
+_stats: dict[str, Any] = {
+    "issued": 0,
+    "passed": 0,
+    "failed": 0,
+    "rate_limited": 0,
+    "started": time.time(),
+}
 
-# 洞与拼图块的配色查找表，和 PHP 里的 round(c * k + b) 一致
+
+def _bump(key: str, n: int = 1) -> None:
+    with _stats_lock:
+        _stats[key] = int(_stats.get(key) or 0) + n
+
+
+def stats() -> dict[str, Any]:
+    """进程启动以来的验证码计数，以及当前占用（仅后台可见）。"""
+    with _stats_lock:
+        data = {k: _stats.get(k, 0) for k in ("issued", "passed", "failed", "rate_limited")}
+        data["started"] = _stats.get("started", 0)
+    with _lock:
+        data["active_challenges"] = len(_challenges)
+        data["active_passes"] = len(_passes)
+    return data
+
+
+# 洞与拼图块的配色查找表，主色与 PHP 里的 round(c * k + b) 一致
 _HOLE_LUT = [min(255, int(round(v * 0.3 + 70))) for v in range(256)]
-_HOLE_EDGE_LUT = [min(255, int(round(v * 0.45 + 140))) for v in range(256)]
-_PIECE_EDGE_LUT = [min(255, int(round(v * 0.35 + 166))) for v in range(256)]
 # Pillow 对 RGB 图要求查找表覆盖三个通道
 _HOLE_LUT3 = _HOLE_LUT * 3
-_HOLE_EDGE_LUT3 = _HOLE_EDGE_LUT * 3
-_PIECE_EDGE_LUT3 = _PIECE_EDGE_LUT * 3
+
+# 拼图轮廓：四边依次为 上、右、下、左，1=凸起，-1=凹口，0=平边。
+# 每种轮廓至少一个凸起和一个凹口；横向（左/右）最多只有一个凸起，保证拼图块宽度一致、不超画布。
+SHAPES: tuple[tuple[int, int, int, int], ...] = (
+    (1, 1, 0, -1),
+    (1, -1, 0, 1),
+    (-1, 1, 1, 0),
+    (1, 1, -1, 0),
+    (1, 0, 0, -1),
+    (1, -1, 0, 0),
+    (0, 1, 0, -1),
+    (0, -1, 1, 0),
+    (0, 1, -1, 0),
+    (-1, 0, 1, 0),
+)
+
+
+def _tone_lut(scale: float, offset: int) -> list[int]:
+    """按随机明暗系数生成 RGB 三通道查找表。"""
+    table = [min(255, max(0, int(round(v * scale + offset)))) for v in range(256)]
+    return table * 3
 
 
 def _bg_files() -> list[str]:
@@ -94,19 +153,54 @@ def _load_bg(path: str) -> Image.Image:
     return img
 
 
-def _shape_mask(x: int, y: int) -> Image.Image:
-    """拼图遮罩：正方形、上方凸起、右侧凸起、左侧凹口。255 为实心。"""
+def _shape_mask(x: int, y: int, shape: tuple[int, int, int, int]) -> Image.Image:
+    """按随机轮廓生成拼图遮罩：255 为实心，0 为镂空。"""
     mask = Image.new("L", (WIDTH, HEIGHT), 0)
     draw = ImageDraw.Draw(mask)
     draw.rectangle((x, y, x + SIDE - 1, y + SIDE - 1), fill=255)
-    top_cx, top_cy = x + SIDE // 2, y - RADIUS + 2
-    draw.ellipse((top_cx - RADIUS, top_cy - RADIUS, top_cx + RADIUS, top_cy + RADIUS), fill=255)
-    right_cx, right_cy = x + SIDE + RADIUS - 2, y + SIDE // 2
-    draw.ellipse((right_cx - RADIUS, right_cy - RADIUS, right_cx + RADIUS, right_cy + RADIUS), fill=255)
-    # 左侧凹口：圆心落在正方形左边缘上，挖掉右半圆
-    notch_cx, notch_cy = x, y + SIDE // 2
-    draw.ellipse((notch_cx - RADIUS, notch_cy - RADIUS, notch_cx + RADIUS, notch_cy + RADIUS), fill=0)
+    top, right, bottom, left = shape
+    # 凸起：圆心落在方形边外侧一点，留下与方形连通的圆头
+    if top == 1:
+        cx, cy = x + SIDE // 2, y - RADIUS + 2
+        draw.ellipse((cx - RADIUS, cy - RADIUS, cx + RADIUS, cy + RADIUS), fill=255)
+    if right == 1:
+        cx, cy = x + SIDE + RADIUS - 2, y + SIDE // 2
+        draw.ellipse((cx - RADIUS, cy - RADIUS, cx + RADIUS, cy + RADIUS), fill=255)
+    if bottom == 1:
+        cx, cy = x + SIDE // 2, y + SIDE - 1 + RADIUS - 2
+        draw.ellipse((cx - RADIUS, cy - RADIUS, cx + RADIUS, cy + RADIUS), fill=255)
+    if left == 1:
+        cx, cy = x - RADIUS + 2, y + SIDE // 2
+        draw.ellipse((cx - RADIUS, cy - RADIUS, cx + RADIUS, cy + RADIUS), fill=255)
+    # 凹口：圆心落在方形边缘上，挖掉朝内的一半
+    if top == -1:
+        cx, cy = x + SIDE // 2, y
+        draw.ellipse((cx - RADIUS, cy - RADIUS, cx + RADIUS, cy + RADIUS), fill=0)
+    if right == -1:
+        cx, cy = x + SIDE - 1, y + SIDE // 2
+        draw.ellipse((cx - RADIUS, cy - RADIUS, cx + RADIUS, cy + RADIUS), fill=0)
+    if bottom == -1:
+        cx, cy = x + SIDE // 2, y + SIDE - 1
+        draw.ellipse((cx - RADIUS, cy - RADIUS, cx + RADIUS, cy + RADIUS), fill=0)
+    if left == -1:
+        cx, cy = x, y + SIDE // 2
+        draw.ellipse((cx - RADIUS, cy - RADIUS, cx + RADIUS, cy + RADIUS), fill=0)
     return mask
+
+
+def _perturb(clean: Image.Image) -> Image.Image:
+    """轻微亮度偏移 + 几条淡干扰线，让每道题的观感不固定，但不影响正常辨认。"""
+    factor = 0.96 + secrets.randbelow(9) / 100.0  # 0.96 ~ 1.04
+    img = ImageEnhance.Brightness(clean).enhance(factor)
+    draw = ImageDraw.Draw(img, "RGBA")
+    lines = 2 + secrets.randbelow(3)  # 2 ~ 4 条
+    for _ in range(lines):
+        x1, y1 = secrets.randbelow(WIDTH), secrets.randbelow(HEIGHT)
+        x2, y2 = secrets.randbelow(WIDTH), secrets.randbelow(HEIGHT)
+        alpha = 8 + secrets.randbelow(10)
+        color = (255, 255, 255, alpha) if secrets.randbelow(2) == 0 else (8, 10, 16, alpha)
+        draw.line((x1, y1, x2, y2), fill=color, width=1 + secrets.randbelow(2))
+    return img
 
 
 def _compose(clean: Image.Image, mask: Image.Image, x: int, y: int) -> tuple[bytes, bytes, int]:
@@ -114,12 +208,13 @@ def _compose(clean: Image.Image, mask: Image.Image, x: int, y: int) -> tuple[byt
     eroded = mask.filter(ImageFilter.MinFilter(3))
     edge = ImageChops.subtract(mask, eroded)
 
+    # 主色固定为 0.3c+70，边缘高光每道题轻微随机
     hole = clean.point(_HOLE_LUT3)
-    hole_edge = hole.point(_HOLE_EDGE_LUT3)
+    hole_edge = clean.point(_tone_lut(0.38 + secrets.randbelow(15) / 100.0, 125 + secrets.randbelow(26)))
     hole_full = Image.composite(hole_edge, hole, edge)
     display = Image.composite(hole_full, clean, mask)
 
-    piece_edge = clean.point(_PIECE_EDGE_LUT3)
+    piece_edge = clean.point(_tone_lut(0.28 + secrets.randbelow(16) / 100.0, 150 + secrets.randbelow(31)))
     piece_rgb = Image.composite(piece_edge, clean, edge)
     bbox = mask.getbbox()
     if not bbox:
@@ -187,6 +282,7 @@ def issue(ip: str) -> dict[str, Any]:
     with _lock:
         _prune_locked(now)
         if not _rate_allow("issue", ip, ISSUE_LIMIT, now):
+            _bump("rate_limited")
             raise CaptchaRateError("验证码获取过于频繁，请稍后再试")
 
     last_exc: Exception | None = None
@@ -195,8 +291,9 @@ def issue(ip: str) -> dict[str, Any]:
             path = files[secrets.randbelow(len(files))]
             x = MIN_X + secrets.randbelow(MAX_X - MIN_X + 1)
             y = MIN_Y + secrets.randbelow(MAX_Y - MIN_Y + 1)
-            clean = _load_bg(path).copy()
-            mask = _shape_mask(x, y)
+            shape = SHAPES[secrets.randbelow(len(SHAPES))]
+            clean = _perturb(_load_bg(path).copy())
+            mask = _shape_mask(x, y, shape)
             bg_raw, piece_raw, min_x = _compose(clean, mask, x, y)
             if min_x < 40 or min_x > 210 or min_x > WIDTH:
                 continue
@@ -213,11 +310,11 @@ def issue(ip: str) -> dict[str, Any]:
         _prune_locked(now)
         _drop_oldest_for_ip_locked(ip)
         _challenges[challenge] = {"x": int(min_x), "issued": now, "tries": 0, "ip": ip}
+    _bump("issued")
 
     return {
         "bg": "data:image/jpeg;base64," + base64.b64encode(bg_raw).decode("ascii"),
         "piece": "data:image/png;base64," + base64.b64encode(piece_raw).decode("ascii"),
-        "y": int(y),
         "challenge": challenge,
     }
 
@@ -284,32 +381,39 @@ def check(
 ) -> dict[str, Any]:
     """核对滑动偏移、轨迹与用途，通过后签发一次性通行证。"""
     if not isinstance(challenge, str) or len(challenge) != 32:
+        _bump("failed")
         raise CaptchaError("验证失败，请重试")
     try:
         int(challenge, 16)
     except ValueError:
+        _bump("failed")
         raise CaptchaError("验证失败，请重试")
     if not isinstance(scope, str) or scope not in SCOPES:
+        _bump("failed")
         raise CaptchaError("验证失败，请重试")
 
     now = time.time()
     with _lock:
         _prune_locked(now)
         if not _rate_allow("check", ip, CHECK_LIMIT, now):
+            _bump("rate_limited")
             raise CaptchaRateError("验证过于频繁，请稍后再试")
 
         item = _challenges.get(challenge)
         if not item or item.get("ip") != ip:
+            _bump("failed")
             raise CaptchaError("验证失败，请重试")
 
         item["tries"] = int(item.get("tries") or 0) + 1
         if item["tries"] > MAX_TRIES:
             _challenges.pop(challenge, None)
+            _bump("failed")
             raise CaptchaError("验证失败，请重试")
 
         elapsed = now - float(item["issued"])
         if elapsed > TTL:
             _challenges.pop(challenge, None)
+            _bump("failed")
             raise CaptchaError("验证已过期，请重试")
 
         offset_val = _number(offset, 0, WIDTH)
@@ -324,6 +428,7 @@ def check(
         if not ok:
             if item["tries"] >= MAX_TRIES:
                 _challenges.pop(challenge, None)
+            _bump("failed")
             raise CaptchaError("验证失败，请重试")
 
         _challenges.pop(challenge, None)
@@ -339,6 +444,7 @@ def check(
         }
         if len(_passes) > MAX_PASSES_TOTAL:
             _prune_locked(now)
+        _bump("passed")
 
     return {"ok": True, "ticket": ticket, "randstr": randstr, "check": token_check, "spliced": 1}
 

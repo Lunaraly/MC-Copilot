@@ -383,7 +383,7 @@ async function suiteCaptcha(browser) {
   const d = issue.json || {};
   assert(/^data:image\/jpeg;base64,/.test(d.bg || ""), "发题响应缺少背景图");
   assert(/^data:image\/png;base64,/.test(d.piece || ""), "发题响应缺少拼图块");
-  assert(typeof d.y === "number", "发题响应缺少 y");
+  assert(!("y" in d), "发题响应不应再下发未使用的 y");
   assert(typeof d.challenge === "string" && d.challenge.length === 32, "发题响应 challenge 格式异常");
   assert(!("x" in d) && !("offset" in d), "响应里不应携带答案坐标");
   assert(/no-store/.test(issue.headers.get("cache-control") || ""), "发题响应缺少 no-store");
@@ -487,6 +487,95 @@ async function suiteCaptcha(browser) {
   }
   assertEqual(flow.reuseStatus, 403, "同一通行证复用应被拒 403");
   assertEqual(flow.crossStatus, 403, "登录用途通行证用于反馈应被拒 403");
+
+  // 键盘操作与读屏属性：方向键移动、回车提交；pointercancel 只复位不提交
+  const hostReady = await page.evaluate(() => {
+    const host = document.createElement("div");
+    host.id = "e2e-kbd";
+    host.style.cssText = "position:fixed;left:0;top:0;z-index:9999;background:#fff;padding:8px";
+    document.body.appendChild(host);
+    const cap = new SliderCaptcha(host, { scope: "feedback" });
+    window.__e2eCap = cap;
+    return new Promise((resolve) => {
+      const t0 = Date.now();
+      const timer = setInterval(() => {
+        if (cap.loaded) {
+          clearInterval(timer);
+          resolve({ loaded: true });
+        } else if (Date.now() - t0 > 15000) {
+          clearInterval(timer);
+          resolve({ loaded: false, text: cap.text.textContent });
+        }
+      }, 50);
+    });
+  });
+  assert(hostReady.loaded, `键盘用例验证码加载失败：${JSON.stringify(hostReady)}`);
+  const aria = await page.$eval("#e2e-kbd .captcha-slider", (el) => ({
+    role: el.getAttribute("role"),
+    min: el.getAttribute("aria-valuemin"),
+    max: el.getAttribute("aria-valuemax"),
+    now: el.getAttribute("aria-valuenow"),
+    live: (el.closest(".slidercaptcha").querySelector(".sliderText") || {}).getAttribute
+      ? el.closest(".slidercaptcha").querySelector(".sliderText").getAttribute("aria-live")
+      : "",
+  }));
+  assertEqual(aria.role, "slider", "滑块缺少 slider 角色");
+  assertEqual(aria.min, "0", "滑块缺少 aria-valuemin");
+  assert(Number(aria.max) > 0 && aria.now === "0", `滑块 aria 数值属性异常：${JSON.stringify(aria)}`);
+  assertEqual(aria.live, "polite", "状态文字缺少 aria-live");
+
+  const cancelState = await page.evaluate(() => {
+    const cap = window.__e2eCap;
+    const slider = cap.slider;
+    const before = cap.challenge;
+    const fire = (target, type, x) =>
+      target.dispatchEvent(
+        new PointerEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: 100, pointerId: 7, button: 0 })
+      );
+    fire(slider, "pointerdown", 20);
+    fire(window, "pointermove", 90);
+    const moved = parseFloat(cap.blockCanvas.style.left) || 0;
+    fire(window, "pointercancel", 90);
+    return {
+      moved,
+      left: parseFloat(cap.blockCanvas.style.left) || 0,
+      dragging: cap.dragging,
+      checking: cap.checking,
+      sameChallenge: cap.challenge === before && !!before,
+    };
+  });
+  assert(cancelState.moved > 0, "pointermove 应带动拼图块");
+  assertEqual(cancelState.left, 0, "pointercancel 后拼图块应复位");
+  assertEqual(cancelState.dragging, false, "pointercancel 后不应保持拖动状态");
+  assertEqual(cancelState.checking, false, "pointercancel 不应触发校验");
+  assert(cancelState.sameChallenge, "pointercancel 后应保留原题");
+
+  await sleep(500);
+  const kbdTarget = await solveDisplayed(page, "#e2e-kbd");
+  assert(kbdTarget > 0, `键盘用例缺口求解失败：${kbdTarget}`);
+  await page.evaluate((x) => {
+    const cap = window.__e2eCap;
+    const slab = cap.slider;
+    const target = Math.round(x / 5) * 5;
+    const big = Math.floor(target / 20);
+    const small = (target - big * 20) / 5;
+    for (let i = 0; i < big; i++) {
+      slab.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", shiftKey: true, bubbles: true, cancelable: true }));
+    }
+    for (let i = 0; i < small; i++) {
+      slab.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }));
+    }
+    slab.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+  }, kbdTarget);
+  await page.waitForFunction(() => !!(window.__e2eCap && window.__e2eCap.pass), { timeout: 8000 });
+  const kbdPass = await page.evaluate(() => window.__e2eCap.pass);
+  assert(kbdPass && kbdPass.ticket, "键盘方向键 + 回车应能通过验证");
+  await page.evaluate(() => {
+    const h = document.querySelector("#e2e-kbd");
+    if (window.__e2eCap) window.__e2eCap.invalidate();
+    if (h) h.remove();
+  });
+
   assertClean("验证码页面");
   await page.evaluate(() => fetch("/api/logout", { method: "POST" })).catch(() => {});
   await page.close();
